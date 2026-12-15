@@ -1,14 +1,44 @@
 import { useEffect, useState } from 'react'
-import type { Connection, HistoryEntry, HistoryFilter } from '../../../shared/api'
+import type {
+  Connection,
+  HistoryCategory,
+  HistoryEntry,
+  HistoryFilter,
+  HistoryRange
+} from '../../../shared/api'
 import { Icon, Search } from './Common'
 
-export default function History({ connections }: { connections: Connection[] }): React.JSX.Element {
+const CATEGORIES: { key: HistoryCategory; label: string }[] = [
+  { key: 'all', label: '全部' },
+  { key: 'read', label: '查询' },
+  { key: 'write', label: '数据修改' },
+  { key: 'ddl', label: '结构变更' },
+  { key: 'error', label: '失败' }
+]
+
+const RANGES: { key: HistoryRange; label: string }[] = [
+  { key: 'all', label: '所有时间' },
+  { key: 'today', label: '今天' },
+  { key: '7d', label: '近 7 天' },
+  { key: '30d', label: '近 30 天' }
+]
+
+export default function History({
+  connections,
+  onOpenInQuery,
+  onCopy
+}: {
+  connections: Connection[]
+  onOpenInQuery: (sql: string) => void
+  onCopy: (text: string) => void
+}): React.JSX.Element {
   const [entries, setEntries] = useState<HistoryEntry[]>([])
-  const [filter, setFilter] = useState<HistoryFilter>({})
+  const [filter, setFilter] = useState<HistoryFilter>({ category: 'all', range: 'all' })
   const [selected, select] = useState<number>()
   const [notice, setNotice] = useState('')
   const [revision, refresh] = useState(0)
   const current = entries.find((row) => row.id === selected) ?? entries[0]
+
   useEffect(() => {
     let active = true
     window.navidog
@@ -24,9 +54,9 @@ export default function History({ connections }: { connections: Connection[] }):
     }
   }, [filter, revision])
 
-  async function save(): Promise<void> {
+  async function save(format: 'sql' | 'xlsx'): Promise<void> {
     try {
-      const path = await window.navidog.exportHistory(filter)
+      const path = await window.navidog.exportHistory(filter, format)
       if (path) setNotice('已导出至 ' + path)
     } catch (e) {
       setNotice(String(e))
@@ -42,13 +72,19 @@ export default function History({ connections }: { connections: Connection[] }):
           change={(search) => setFilter({ ...filter, search })}
         />
         <div className="seg">
-          {[undefined, true, false].map((success, i) => (
+          {CATEGORIES.map((c) => (
             <button
-              key={i}
-              className={success === filter.success ? 'on' : ''}
-              onClick={() => setFilter({ ...filter, success })}
+              key={c.key}
+              className={(filter.category ?? 'all') === c.key ? 'on' : ''}
+              onClick={() =>
+                setFilter({
+                  ...filter,
+                  category: c.key,
+                  success: c.key === 'error' ? false : undefined
+                })
+              }
             >
-              {['全部', '成功', '失败'][i]}
+              {c.label}
             </button>
           ))}
         </div>
@@ -63,13 +99,29 @@ export default function History({ connections }: { connections: Connection[] }):
             <option key={c.id}>{c.name}</option>
           ))}
         </select>
+        <select
+          className="dbsel"
+          aria-label="筛选时间范围"
+          value={filter.range ?? 'all'}
+          onChange={(e) => setFilter({ ...filter, range: e.target.value as HistoryRange })}
+        >
+          {RANGES.map((r) => (
+            <option key={r.key} value={r.key}>
+              {r.label}
+            </option>
+          ))}
+        </select>
         <span className="tb-spacer" />
         <button className="icon-btn" aria-label="刷新历史" onClick={() => refresh(revision + 1)}>
           <Icon name="refresh" />
         </button>
-        <button className="sb-btn" disabled={!entries.length} onClick={save}>
+        <button className="sb-btn" disabled={!entries.length} onClick={() => save('sql')}>
           <Icon name="export" />
           导出 SQL
+        </button>
+        <button className="sb-btn" disabled={!entries.length} onClick={() => save('xlsx')}>
+          <Icon name="export" />
+          导出 Excel
         </button>
       </div>
       <div className="gridwrap">
@@ -88,11 +140,15 @@ export default function History({ connections }: { connections: Connection[] }):
                 className={`${current === row ? 'sel' : ''} ${row.success ? '' : 'err'}`}
                 onClick={() => select(row.id)}
               >
-                <td>{row.time}</td>
+                <td className="mono">{row.time}</td>
                 <td>{row.connection}</td>
                 <td>{row.database}</td>
                 <td>
-                  <span className="src">{row.source}</span>
+                  <span
+                    className={`src ${row.source === '数据编辑' ? 'write' : row.source === '结构变更' ? 'ddl' : ''}`}
+                  >
+                    {row.source}
+                  </span>
                 </td>
                 <td className="sqlcell">{row.sql}</td>
                 <td className="num">{row.ms} ms</td>
@@ -109,8 +165,19 @@ export default function History({ connections }: { connections: Connection[] }):
       {current && (
         <div className="hist-detail">
           <div className="hd-bar">
-            {current.time} · {current.connection} › {current.database} · {current.source} ·{' '}
-            {current.ms} ms
+            <span>
+              {current.time} · {current.connection} › {current.database} · {current.source} ·{' '}
+              {current.ms} ms
+            </span>
+            <span className="tb-spacer" />
+            <button className="sb-btn" onClick={() => onCopy(current.sql)}>
+              <Icon name="copy" />
+              复制 SQL
+            </button>
+            <button className="sb-btn primary" onClick={() => onOpenInQuery(current.sql)}>
+              <Icon name="query" />
+              在查询编辑器打开
+            </button>
           </div>
           <pre>
             {current.sql}
@@ -119,7 +186,8 @@ export default function History({ connections }: { connections: Connection[] }):
         </div>
       )}
       <div className="botbar">
-        {entries.length} 条记录
+        <span>{entries.length} 条记录</span>
+        <span className="spacer" />
         <span title={notice} className="ellipsis">
           {notice}
         </span>

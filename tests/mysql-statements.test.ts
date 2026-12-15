@@ -22,3 +22,20 @@ test('reads the active escape mode at each boundary', () => {
   mode = true
   expect([...batch]).toEqual(["SELECT 'a\\';", 'SELECT 2;'])
 })
+
+test('supports MySQL DELIMITER directives for stored routines and triggers', () => {
+  const script = `
+    DELIMITER $$
+    CREATE PROCEDURE demo()
+    BEGIN
+      SELECT 'a;b';
+      SELECT 2;
+    END$$
+    DELIMITER ;
+    CALL demo();
+  `
+  expect([...statements(script)]).toEqual([
+    "CREATE PROCEDURE demo()\n    BEGIN\n      SELECT 'a;b';\n      SELECT 2;\n    END",
+    'CALL demo();'
+  ])
+})

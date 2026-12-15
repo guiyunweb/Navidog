@@ -5,6 +5,8 @@ import { join, resolve } from 'node:path'
 import electron from 'electron'
 
 const directory = mkdtempSync(join(resolve('out'), 'navidog-selftest-'))
+const env = { ...process.env, NAVIDOG_SELFTEST: '1', NAVIDOG_DATA_DIR: join(directory, 'app') }
+delete env.ELECTRON_RUN_AS_NODE
 try {
   const result = spawnSync(
     electron,
@@ -16,7 +18,7 @@ try {
       '.'
     ],
     {
-      env: { ...process.env, NAVIDOG_SELFTEST: '1', NAVIDOG_DATA_DIR: join(directory, 'app') },
+      env,
       encoding: 'utf8',
       timeout: 30000,
       killSignal: 'SIGKILL'

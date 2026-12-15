@@ -1,7 +1,7 @@
 {
   "name": "navidog",
   "version": "0.1.0",
-  "description": "Navidog SQLite and MySQL desktop client",
+  "description": "Navidog MySQL desktop client",
   "main": "./out/main/index.js",
   "scripts": {
     "format": "prettier --write .",
@@ -28,7 +28,9 @@
     "@electron-toolkit/preload": "^3.0.2",
     "@electron-toolkit/utils": "^4.0.0",
     "codemirror": "^6.0.2",
-    "mysql2": "^3.26.7"
+    "mysql2": "^3.26.7",
+    "sql-formatter": "^15.10.1",
+    "ssh2": "^1.17.0"
   },
   "devDependencies": {
     "@electron-toolkit/eslint-config-prettier": "^3.0.1",
@@ -37,6 +39,7 @@
     "@types/node": "^24.19.2",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
+    "@types/ssh2": "^1.15.6",
     "@vitejs/plugin-react": "^6.1.2",
     "electron": "^44.7.2",
     "electron-builder": "^26.15.3",

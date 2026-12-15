@@ -83,10 +83,9 @@ test('logs metadata and previews from another schema without changing the sessio
   await run('CREATE TABLE sample.`a``b`(v VARCHAR(4))')
   await run("INSERT INTO sample.`a``b` VALUES('test')")
   expect(await service.handle({ action: 'listDatabases', id })).toContain('sample')
-  expect(await service.handle({ action: 'listTables', id, database: 'sample' })).toContainEqual({
-    name: 'a`b',
-    ddl: ''
-  })
+  expect(await service.handle({ action: 'listTables', id, database: 'sample' })).toContainEqual(
+    expect.objectContaining({ name: 'a`b', engine: 'InnoDB' })
+  )
   expect(
     await service.handle({ action: 'openTable', id, database: 'sample', table: 'a`b' })
   ).toMatchObject({ rows: [['test']] })
@@ -100,9 +99,9 @@ test('logs metadata and previews from another schema without changing the sessio
   expect(entries[1]).toMatchObject({
     source: '对象浏览',
     database: 'sample',
-    success: true,
-    sql: 'SHOW TABLES FROM `sample`'
+    success: true
   })
+  expect(entries[1].sql).toContain('information_schema.TABLES')
   expect(entries[2]).toMatchObject({ source: '对象浏览', success: true, sql: 'SHOW DATABASES' })
   expect((await run('SELECT DATABASE(), @marker')).rows).toEqual([['mysql', 'retained']])
 })
@@ -186,12 +185,12 @@ test('failed initial database selection is logged', async () => {
 test('connection replies and navidog.db never contain the plaintext password, prompts again on restart', async () => {
   const connections = await service.handle({ action: 'connections' })
   expect(connections).toEqual([
-    { id, name: 'local', path: '', mysql: options, needsPassword: false }
+    { id, name: 'local', mysql: options, needsPassword: false, needsSshSecret: false }
   ])
   const reopened = new DatabaseService(directory)
   try {
     expect(await reopened.handle({ action: 'connections' })).toEqual([
-      { id, name: 'local', path: '', mysql: options, needsPassword: true }
+      { id, name: 'local', mysql: options, needsPassword: true, needsSshSecret: false }
     ])
     const unlocked = await reopened.handle({ action: 'unlock', id, password })
     expect([unlocked]).toEqual(connections)
@@ -650,6 +649,275 @@ test('Stop while reconnecting a dropped session sends no statement', async () =>
       expect((await query(db, id, 'SELECT COUNT(*) FROM sample.reconnect_stop')).rows).toEqual([
         ['0']
       ])
+    } finally {
+      control.destroy()
+    }
+  })
+})
+
+// ---- 新增功能 MySQL 集成测试 ----
+test('testMysql returns server version and latency', async () => {
+  const res = (await service.handle({
+    action: 'testMysql',
+    options,
+    password
+  })) as { version: string; ms: number }
+  expect(res.version).toMatch(/^8\.4/)
+  expect(res.ms).toBeGreaterThanOrEqual(0)
+})
+
+test('supports updateMysql and deleteConnection', async () => {
+  await isolated(async (db) => {
+    const cid = await add(db)
+    const updated = (await db.handle({
+      action: 'updateMysql',
+      id: cid,
+      name: 'renamed-conn',
+      options: { ...options, group: '测试组', color: 'red' }
+    })) as Connection
+    expect(updated.name).toBe('renamed-conn')
+    expect(updated.mysql.group).toBe('测试组')
+    expect(updated.mysql.color).toBe('red')
+    await db.handle({ action: 'deleteConnection', id: cid })
+    expect(await db.handle({ action: 'connections' })).toEqual([])
+  })
+})
+
+test('executes DELIMITER scripts, lists objects, inspects tableDetail and ER model', async () => {
+  await run(`
+    USE sample;
+    CREATE TABLE users (
+      id INT PRIMARY KEY AUTO_INCREMENT,
+      name VARCHAR(64) NOT NULL,
+      city VARCHAR(32)
+    ) COMMENT='用户表';
+    CREATE TABLE orders (
+      id INT PRIMARY KEY AUTO_INCREMENT,
+      user_id INT NOT NULL,
+      amount DECIMAL(10,2) NOT NULL,
+      status VARCHAR(16) DEFAULT 'pending',
+      KEY idx_user (user_id),
+      CONSTRAINT fk_orders_user FOREIGN KEY (user_id) REFERENCES users(id)
+    ) COMMENT='订单表';
+    CREATE VIEW paid_orders AS SELECT * FROM orders WHERE status = 'paid';
+    DELIMITER $$
+    CREATE FUNCTION double_it(x INT) RETURNS INT DETERMINISTIC
+    BEGIN
+      RETURN x * 2;
+    END$$
+    DELIMITER ;
+  `)
+
+  const views = (await service.handle({
+    action: 'listObjects',
+    id,
+    kind: 'view',
+    database: 'sample'
+  })) as { name: string }[]
+  expect(views.map((v) => v.name)).toContain('paid_orders')
+
+  const funcs = (await service.handle({
+    action: 'listObjects',
+    id,
+    kind: 'function',
+    database: 'sample'
+  })) as { name: string }[]
+  expect(funcs.map((f) => f.name)).toContain('double_it')
+
+  expect((await run('SELECT sample.double_it(21)')).rows).toEqual([[42]])
+
+  const detail = (await service.handle({
+    action: 'tableDetail',
+    id,
+    database: 'sample',
+    table: 'orders'
+  })) as {
+    columns: { name: string; key: string }[]
+    foreignKeys: { refTable: string }[]
+    ddl: string
+  }
+  expect(detail.columns.find((c) => c.name === 'id')?.key).toBe('PRI')
+  expect(detail.foreignKeys[0]?.refTable).toBe('users')
+  expect(detail.ddl).toContain('CREATE TABLE `orders`')
+
+  const er = (await service.handle({
+    action: 'erModel',
+    id,
+    database: 'sample'
+  })) as { tables: { name: string }[]; relations: { fromTable: string; toTable: string }[] }
+  expect(er.tables.map((t) => t.name)).toContain('orders')
+  expect(er.relations).toContainEqual(
+    expect.objectContaining({ fromTable: 'orders', toTable: 'users' })
+  )
+
+  const summary = (await service.handle({
+    action: 'schemaSummary',
+    id,
+    database: 'sample'
+  })) as Record<string, string[]>
+  expect(summary.users).toEqual(['id', 'name', 'city'])
+})
+
+test('supports paginated tableData, filters, sort, inline CRUD edits and transactions', async () => {
+  await service.handle({
+    action: 'applyTableChanges',
+    id,
+    database: 'sample',
+    table: 'users',
+    changes: {
+      inserts: [
+        { name: 'Alice', city: '上海' },
+        { name: 'Bob', city: '北京' },
+        { name: 'Carol', city: '上海' }
+      ],
+      updates: [],
+      deletes: []
+    }
+  })
+
+  const filtered = (await service.handle({
+    action: 'tableData',
+    query: {
+      id,
+      database: 'sample',
+      table: 'users',
+      page: 1,
+      pageSize: 10,
+      filters: [{ column: 'city', op: '=', value: '上海' }],
+      sort: { column: 'name', dir: 'DESC' }
+    }
+  })) as { total: number; rows: unknown[][] }
+  expect(filtered.total).toBe(2)
+  expect(filtered.rows.map((r) => r[1])).toEqual(['Carol', 'Alice'])
+
+  // Update & delete by PK
+  const aliceId = filtered.rows[1][0] as number
+  await service.handle({
+    action: 'applyTableChanges',
+    id,
+    database: 'sample',
+    table: 'users',
+    changes: {
+      inserts: [],
+      updates: [{ keys: { id: aliceId }, changes: { city: '深圳' } }],
+      deletes: [{ id: filtered.rows[0][0] as number }]
+    }
+  })
+  expect((await run('SELECT name, city FROM sample.users ORDER BY id')).rows).toEqual([
+    ['Alice', '深圳'],
+    ['Bob', '北京']
+  ])
+
+  // Transaction rollback
+  const txBegin = (await service.handle({ action: 'txAction', id, op: 'begin' })) as {
+    inTransaction: boolean
+  }
+  expect(txBegin.inTransaction).toBe(true)
+  await service.handle({
+    action: 'applyTableChanges',
+    id,
+    database: 'sample',
+    table: 'users',
+    changes: { inserts: [{ name: 'Temp', city: '杭州' }], updates: [], deletes: [] }
+  })
+  const txRollback = (await service.handle({ action: 'txAction', id, op: 'rollback' })) as {
+    inTransaction: boolean
+  }
+  expect(txRollback.inTransaction).toBe(false)
+  expect((await run('SELECT COUNT(*) FROM sample.users')).rows).toEqual([['2']])
+})
+
+test('supports EXPLAIN, multi-result sets, export (xlsx/csv/json/sql), import, backup and autoJobs', async () => {
+  const multi = await run('SELECT 1 AS a; SELECT 2 AS b')
+  expect(multi.results).toHaveLength(2)
+  expect(multi.results?.[0].rows).toEqual([['1']])
+  expect(multi.results?.[1].rows).toEqual([['2']])
+
+  const explained = (await service.handle({
+    action: 'explain',
+    id,
+    sql: 'SELECT * FROM sample.users'
+  })) as QueryResult
+  expect(explained.columns.length).toBeGreaterThan(3)
+
+  // Export table to xlsx, csv, json, sql
+  for (const format of ['xlsx', 'csv', 'json', 'sql'] as const) {
+    const filePath = join(directory, `users.${format}`)
+    const exp = (await service.handle({
+      action: 'exportData',
+      request: { mode: 'table', format, filePath, id, database: 'sample', table: 'users' }
+    })) as { rows: number; bytes: number }
+    expect(exp.rows).toBe(2)
+    expect(exp.bytes).toBeGreaterThan(20)
+  }
+
+  // Import CSV back into a duplicate table
+  await service.handle({
+    action: 'execDdl',
+    id,
+    database: 'sample',
+    sql: 'CREATE TABLE sample.users_imp LIKE sample.users'
+  })
+  const imp = (await service.handle({
+    action: 'runImport',
+    request: {
+      id,
+      database: 'sample',
+      table: 'users_imp',
+      format: 'csv',
+      filePath: join(directory, 'users.csv'),
+      skipHeader: true,
+      columnMap: { name: 'name', city: 'city' }
+    }
+  })) as { imported: number }
+  expect(imp.imported).toBe(2)
+  expect((await run('SELECT COUNT(*) FROM sample.users_imp')).rows).toEqual([['2']])
+
+  // Backup and restore
+  const bak = (await service.handle({
+    action: 'createBackup',
+    id,
+    database: 'sample',
+    name: 'test_snap'
+  })) as { id: number; size: number }
+  expect(bak.size).toBeGreaterThan(100)
+  await run('DELETE FROM sample.users_imp')
+  const restored = (await service.handle({
+    action: 'restoreBackup',
+    backupId: bak.id
+  })) as { executed: number }
+  expect(restored.executed).toBeGreaterThan(0)
+  expect((await run('SELECT COUNT(*) FROM sample.users_imp')).rows).toEqual([['2']])
+
+  // AutoJob execution
+  const job = (await service.handle({
+    action: 'saveAutoJob',
+    job: {
+      name: '统计任务',
+      connectionId: id,
+      database: 'sample',
+      kind: 'query',
+      sql: 'SELECT COUNT(*) FROM users',
+      intervalMinutes: 60,
+      enabled: true
+    }
+  })) as { id: number }
+  const ran = (await service.handle({ action: 'runAutoJob', id: job.id })) as {
+    lastStatus: string
+  }
+  expect(ran.lastStatus).toBe('ok')
+})
+
+test('signals reconnected=true after automatic reconnect of an idle killed session', async () => {
+  await isolated(async (db) => {
+    const cid = await add(db)
+    const control = await admin()
+    try {
+      const tid = (await query(db, cid, 'SELECT CONNECTION_ID()')).rows[0][0]
+      await control.query('KILL CONNECTION ' + tid)
+      await delay(100)
+      const after = await query(db, cid, 'SELECT 1')
+      expect(after.reconnected).toBe(true)
     } finally {
       control.destroy()
     }
