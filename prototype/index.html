@@ -1,0 +1,826 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Navidog · Mac 界面原型</title>
+<style>
+:root{
+  --accent:#2563EB; --accent-soft:rgba(37,99,235,.12);
+  --win:#FFFFFF; --toolbar:#F5F5F7; --side:rgba(242,242,247,.92); --zebra:#F8F9FA;
+  --line:#E5E5EA; --line-strong:#D1D1D6; --text:#1D1D1F; --text2:#6E6E73; --text3:#8E8E93;
+  --hover:rgba(0,0,0,.05); --inactive-sel:#DCDCDC; --field:#FFFFFF; --dirty:#FFF4D6; --dirty-text:#8A5A00;
+  --kw:#B4237A; --str:#C2410C; --num:#1D4ED8; --cmt:#8E8E93; --fn:#0F766E;
+  --ui:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Inter","Noto Sans CJK SC",system-ui,sans-serif;
+  --mono:"SF Mono",Menlo,"JetBrains Mono","DejaVu Sans Mono",monospace;
+}
+.dark{
+  --accent:#3B82F6; --accent-soft:rgba(59,130,246,.22);
+  --win:#1E1E1E; --toolbar:#2A2A2C; --side:rgba(37,37,38,.94); --zebra:#232325;
+  --line:#38383A; --line-strong:#48484A; --text:#E5E5E7; --text2:#AEAEB2; --text3:#8E8E93;
+  --hover:rgba(255,255,255,.06); --inactive-sel:#3A3A3C; --field:#2C2C2E; --dirty:#3D3214; --dirty-text:#F5C76B;
+  --kw:#FF7AB2; --str:#FC8F5C; --num:#8AB4FF; --cmt:#7E7E84; --fn:#5EEAD4;
+}
+.teal{--accent:#0D9488;--accent-soft:rgba(13,148,136,.13)}
+.dark.teal{--accent:#14B8A6;--accent-soft:rgba(20,184,166,.22)}
+*{box-sizing:border-box}
+body{margin:0;padding:28px;background:#C9CDD6;font-family:var(--ui);font-size:13px;color:#1D1D1F}
+body.page-dark{background:#3A3D44}
+.stage{display:flex;flex-direction:column;align-items:center;gap:14px}
+.proto-bar{display:flex;gap:10px;align-items:center;font-size:12px;color:#333;background:rgba(255,255,255,.75);padding:6px 10px;border-radius:8px}
+.page-dark .proto-bar{background:rgba(0,0,0,.35);color:#ddd}
+.proto-bar button{font:inherit;padding:3px 9px;border-radius:5px;border:1px solid rgba(0,0,0,.15);background:#fff;cursor:pointer}
+.proto-bar button.on{background:#1D1D1F;color:#fff}
+/* window */
+.win{width:1280px;height:800px;background:var(--win);color:var(--text);border-radius:10px;overflow:hidden;display:flex;flex-direction:column;
+  box-shadow:0 0 0 .5px rgba(0,0,0,.35),0 22px 60px rgba(0,0,0,.28);position:relative;user-select:none;-webkit-user-select:none}
+.toolbar{height:52px;flex:none;background:var(--toolbar);border-bottom:1px solid var(--line);display:flex;align-items:center;padding:0 12px 0 14px;gap:2px}
+.lights{display:flex;gap:8px;margin-right:18px}
+.lights i{width:12px;height:12px;border-radius:50%;display:block;box-shadow:inset 0 0 0 .5px rgba(0,0,0,.18)}
+.tb-btn{display:flex;flex-direction:column;align-items:center;gap:2px;padding:4px 7px;border-radius:6px;border:0;background:none;color:var(--text2);font:inherit;cursor:default;min-width:46px}
+.tb-btn svg{width:20px;height:20px}
+.tb-btn span{font-size:10px;line-height:1}
+.tb-btn:hover{background:var(--hover);color:var(--text)}
+.tb-btn.dim{opacity:.38}
+.tb-sep{width:1px;height:26px;background:var(--line);margin:0 6px}
+.tb-spacer{flex:1}
+.title{position:absolute;left:50%;transform:translateX(-50%);top:0;height:0}
+.search{display:flex;align-items:center;gap:6px;height:24px;width:190px;padding:0 8px;border-radius:6px;background:var(--hover);color:var(--text3);font-size:12px;margin-right:6px}
+.search svg{width:13px;height:13px}
+.icon-btn{width:28px;height:24px;border-radius:5px;border:0;background:none;color:var(--text2);display:grid;place-items:center;cursor:default}
+.icon-btn:hover{background:var(--hover)}
+.icon-btn.on{color:var(--accent)}
+.icon-btn svg{width:16px;height:16px}
+svg{fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+/* body */
+.main{flex:1;display:flex;min-height:0}
+.side{width:244px;flex:none;background:var(--side);backdrop-filter:blur(20px);border-right:1px solid var(--line);display:flex;flex-direction:column}
+.side.hidden,.insp.hidden{display:none}
+.side-h{font-size:11px;font-weight:600;color:var(--text3);padding:10px 16px 4px}
+.tree{flex:1;overflow:auto;padding:0 8px 8px}
+.node{height:24px;display:flex;align-items:center;gap:5px;padding-right:8px;border-radius:6px;font-size:13px;white-space:nowrap;cursor:default}
+.node:hover{background:var(--hover)}
+.node.sel{background:var(--accent);color:#fff}
+.win.blur .node.sel{background:var(--inactive-sel);color:var(--text)}
+.node .chev{width:12px;height:12px;flex:none;color:var(--text3);transition:transform .12s}
+.node.open .chev{transform:rotate(90deg)}
+.node.sel .chev,.node.sel .ico{color:#fff}
+.node .ico{width:15px;height:15px;flex:none;color:var(--text2)}
+.node .cnt{margin-left:auto;font-size:11px;color:var(--text3)}
+.node.sel .cnt{color:rgba(255,255,255,.8)}
+.badge{width:16px;height:16px;border-radius:4px;flex:none;display:grid;place-items:center;font-size:8.5px;font-weight:700;color:#fff;letter-spacing:-.2px}
+.dot{width:6px;height:6px;border-radius:50%;background:#34C759;margin-left:auto;flex:none}
+.filter{margin:8px;height:24px;border-radius:6px;border:1px solid var(--line);background:var(--field);display:flex;align-items:center;gap:6px;padding:0 8px;color:var(--text3);font-size:12px}
+.filter svg{width:12px;height:12px}
+.center{flex:1;display:flex;flex-direction:column;min-width:0}
+.tabs{height:30px;flex:none;display:flex;background:var(--toolbar);border-bottom:1px solid var(--line)}
+.tab{display:flex;align-items:center;gap:6px;white-space:nowrap;flex:none;padding:0 10px 0 12px;font-size:12px;color:var(--text2);border-right:1px solid var(--line);max-width:200px;cursor:default;position:relative}
+.tab svg{width:13px;height:13px;flex:none}
+.tab.active{background:var(--win);color:var(--text);margin-bottom:-1px}
+.tab .x{width:16px;height:16px;border-radius:4px;display:grid;place-items:center;opacity:0;color:var(--text3)}
+.tab:hover .x,.tab.active .x{opacity:1}
+.tab .x:hover{background:var(--hover)}
+.tab .x svg{width:10px;height:10px}
+.pane{flex:1;display:none;flex-direction:column;min-height:0}
+.pane.active{display:flex}
+.subbar{height:34px;flex:none;display:flex;align-items:center;gap:2px;padding:0 8px;border-bottom:1px solid var(--line)}
+.sb-btn{height:24px;display:flex;align-items:center;gap:5px;padding:0 8px;border-radius:5px;border:0;background:none;color:var(--text);font:inherit;font-size:12px;cursor:default}
+.sb-btn svg{width:14px;height:14px;color:var(--text2)}
+.sb-btn:hover{background:var(--hover)}
+.sb-btn.primary svg{color:var(--accent)}
+.sb-btn.dim{opacity:.4}
+.seg{display:flex;border:1px solid var(--line-strong);border-radius:6px;overflow:hidden;margin-left:auto}
+.seg button{width:28px;height:22px;border:0;background:var(--field);color:var(--text2);display:grid;place-items:center;cursor:default}
+.seg button+button{border-left:1px solid var(--line-strong)}
+.seg button.on{background:var(--accent-soft);color:var(--accent)}
+.seg svg{width:14px;height:14px}
+.mini-search{height:22px;width:150px;border-radius:6px;border:1px solid var(--line);background:var(--field);display:flex;align-items:center;gap:5px;padding:0 7px;color:var(--text3);font-size:12px;margin-left:8px}
+.mini-search svg{width:12px;height:12px}
+/* grid */
+.gridwrap{flex:1;overflow:auto;min-height:0}
+table{border-collapse:separate;border-spacing:0;width:max-content;min-width:100%;font-size:12px}
+th{position:sticky;top:0;z-index:1;height:24px;background:var(--toolbar);border-bottom:1px solid var(--line);border-right:1px solid var(--line);font-size:11px;font-weight:600;color:var(--text2);text-align:left;padding:0 8px;white-space:nowrap}
+td{height:22px;padding:0 8px;border-right:1px solid var(--line);white-space:nowrap;max-width:240px;overflow:hidden;text-overflow:ellipsis}
+tbody tr:nth-child(even) td{background:var(--zebra)}
+tbody tr:hover td{background:var(--hover)}
+tr.sel td{background:var(--accent-soft)!important}
+td.num{text-align:right;font-family:var(--mono);font-variant-numeric:tabular-nums;font-size:11.5px}
+td.mono{font-family:var(--mono);font-size:11.5px}
+td.null{color:var(--text3);font-style:italic}
+td.rowno{color:var(--text3);text-align:right;font-family:var(--mono);font-size:11px;width:44px;background:var(--toolbar)!important;border-right:1px solid var(--line)}
+td.dirty{background:var(--dirty)!important;color:var(--dirty-text);box-shadow:inset 0 0 0 1.5px var(--accent)}
+tr.newrow td{background:var(--dirty)!important}
+.pk{display:inline-grid;place-items:center;font-size:8.5px;font-weight:700;background:#D97706;color:#fff;border-radius:3px;padding:0 3px;height:13px;margin-right:4px;vertical-align:1px}
+.obj-ico{display:inline-flex;align-items:center;gap:6px}
+.obj-ico svg{width:14px;height:14px;color:var(--accent)}
+/* objects grid view */
+.tiles{display:none;flex-wrap:wrap;gap:4px;padding:12px;align-content:flex-start;overflow:auto;flex:1}
+.tile{width:108px;height:84px;border-radius:7px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;font-size:12px;cursor:default}
+.tile svg{width:34px;height:34px;color:var(--accent);stroke-width:1.2}
+.tile:hover{background:var(--hover)}
+.tile.sel{background:var(--accent-soft)}
+.pane.tiles-mode .tiles{display:flex}
+.pane.tiles-mode .gridwrap{display:none}
+/* filter bar */
+.fbar{flex:none;display:flex;align-items:center;gap:6px;padding:6px 10px;border-bottom:1px solid var(--line);font-size:12px;background:var(--win)}
+.fbar.hidden{display:none}
+.chip{height:22px;display:flex;align-items:center;gap:4px;padding:0 4px 0 8px;border-radius:5px;background:var(--accent-soft);color:var(--text)}
+.chip b{font-weight:600}
+.chip i{font-style:normal;color:var(--text2)}
+.chip .x{width:16px;height:16px;display:grid;place-items:center;color:var(--text3)}
+.chip .x svg{width:9px;height:9px}
+/* bottom bars */
+.botbar{height:30px;flex:none;display:flex;white-space:nowrap;overflow:hidden;align-items:center;gap:2px;padding:0 6px;border-top:1px solid var(--line);background:var(--toolbar);font-size:12px;color:var(--text2)}
+.botbar .icon-btn{width:24px;height:22px}
+.botbar .icon-btn svg{width:14px;height:14px}
+.pending{margin-left:8px;color:var(--dirty-text);background:var(--dirty);border-radius:4px;padding:1px 7px;font-size:11px}
+.pager{margin-left:auto;display:flex;align-items:center;gap:4px}
+.status{height:23px;flex:none;display:flex;white-space:nowrap;overflow:hidden;align-items:center;gap:14px;padding:0 12px;border-top:1px solid var(--line);background:var(--toolbar);font-size:11px;color:var(--text3)}
+.status .r{margin-left:auto;display:flex;gap:14px}
+/* inspector */
+.insp{width:264px;flex:none;border-left:1px solid var(--line);background:var(--win);display:flex;flex-direction:column;min-height:0}
+.insp-tabs{height:34px;flex:none;display:flex;align-items:center;justify-content:center;border-bottom:1px solid var(--line)}
+.insp-tabs .seg{margin:0}
+.insp-tabs .seg button{width:auto;padding:0 12px;font-size:11.5px;font-family:var(--ui)}
+.insp-body{flex:1;overflow:auto;padding:14px 14px 18px}
+.insp-title{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:600;margin-bottom:2px}
+.insp-title svg{width:18px;height:18px;color:var(--accent)}
+.insp-sub{font-size:11px;color:var(--text3);margin-bottom:12px}
+.kv{display:grid;grid-template-columns:76px 1fr;row-gap:6px;font-size:12px;margin-bottom:14px}
+.kv dt{color:var(--text3)}
+.kv dd{margin:0;font-variant-numeric:tabular-nums}
+.insp h4{font-size:11px;font-weight:600;color:var(--text3);margin:14px 0 6px;text-transform:none}
+.cols{font-size:12px;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.cols div{display:flex;justify-content:space-between;padding:3px 8px;border-bottom:1px solid var(--line)}
+.cols div:last-child{border:0}
+.cols span{color:var(--text3);font-family:var(--mono);font-size:11px}
+pre.ddl{margin:0;font-family:var(--mono);font-size:11px;line-height:1.55;white-space:pre-wrap;color:var(--text);background:var(--zebra);border:1px solid var(--line);border-radius:6px;padding:8px;user-select:text}
+/* SQL editor */
+.editor{height:236px;flex:none;display:flex;font-family:var(--mono);font-size:12.5px;line-height:1.6;border-bottom:1px solid var(--line);overflow:auto;user-select:text}
+.gutter{padding:8px 8px 8px 0;text-align:right;color:var(--text3);min-width:40px;background:var(--toolbar);border-right:1px solid var(--line);font-size:11.5px}
+.code{padding:8px 12px;white-space:pre;flex:1}
+.code .cur{background:var(--accent-soft);display:inline-block;width:100%}
+.kw{color:var(--kw);font-weight:600}.str{color:var(--str)}.nm{color:var(--num)}.cm{color:var(--cmt);font-style:italic}.fn{color:var(--fn)}
+.splitter{height:5px;flex:none;cursor:row-resize;background:var(--toolbar);border-bottom:1px solid var(--line)}
+.rtabs{height:28px;flex:none;display:flex;align-items:flex-end;gap:2px;padding:0 8px;border-bottom:1px solid var(--line);background:var(--toolbar)}
+.rtab{height:24px;padding:0 12px;display:flex;align-items:center;font-size:12px;color:var(--text2);border-radius:6px 6px 0 0;cursor:default}
+.rtab.on{background:var(--win);color:var(--text);box-shadow:0 0 0 1px var(--line);clip-path:inset(-1px -1px 0 -1px)}
+.msg{padding:12px 14px;font-family:var(--mono);font-size:12px;line-height:1.7;color:var(--text2);display:none;user-select:text}
+.dbsel{height:22px;display:flex;align-items:center;gap:6px;padding:0 8px;border:1px solid var(--line-strong);border-radius:6px;background:var(--field);font-size:12px;margin-left:8px}
+.dbsel svg{width:11px;height:11px;color:var(--text3)}
+/* context menu & sheet */
+.ctx{position:absolute;z-index:20;min-width:200px;padding:5px;border-radius:8px;background:var(--win);box-shadow:0 0 0 .5px rgba(0,0,0,.25),0 12px 32px rgba(0,0,0,.18);font-size:13px;display:none}
+.dark .ctx{background:#2C2C2E;box-shadow:0 0 0 .5px rgba(255,255,255,.15),0 12px 32px rgba(0,0,0,.5)}
+.ctx div{height:22px;display:flex;align-items:center;padding:0 10px;border-radius:4px;cursor:default}
+.ctx div kbd{margin-left:auto;font-family:var(--ui);color:var(--text3);font-size:12px}
+.ctx div:hover{background:var(--accent);color:#fff}
+.ctx div:hover kbd{color:rgba(255,255,255,.85)}
+.ctx hr{border:0;border-top:1px solid var(--line);margin:4px 6px}
+.ctx .danger{color:#FF3B30}
+.veil{position:absolute;inset:52px 0 0 0;background:rgba(0,0,0,.12);display:none;z-index:30}
+.sheet{position:absolute;left:50%;top:52px;transform:translateX(-50%);width:540px;background:var(--win);border-radius:0 0 10px 10px;
+  box-shadow:0 0 0 .5px rgba(0,0,0,.25),0 18px 40px rgba(0,0,0,.25);z-index:31;display:none;padding:18px 20px 16px}
+.dark .sheet{background:#2A2A2C}
+.sheet h3{margin:0 0 12px;font-size:13px;font-weight:600}
+.engines{display:grid;grid-template-columns:repeat(6,1fr);gap:6px;margin-bottom:14px}
+.eng{height:62px;border-radius:7px;border:1px solid var(--line);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;font-size:11px;color:var(--text2);cursor:default}
+.eng .badge{width:24px;height:24px;font-size:10px;border-radius:6px}
+.eng.on{border-color:var(--accent);background:var(--accent-soft);color:var(--text)}
+.form{display:grid;grid-template-columns:96px 1fr;gap:8px 10px;align-items:center;font-size:12px}
+.form label{text-align:right;color:var(--text2)}
+.form input,.form .fake{height:24px;border-radius:5px;border:1px solid var(--line-strong);background:var(--field);color:var(--text);font:inherit;padding:0 7px;outline:none;width:100%}
+.form input:focus{box-shadow:0 0 0 3px var(--accent-soft);border-color:var(--accent)}
+.row2{display:flex;gap:8px;align-items:center}
+.check{display:flex;align-items:center;gap:6px;color:var(--text)}
+.check i{width:14px;height:14px;border-radius:4px;background:var(--accent);display:grid;place-items:center}
+.check i svg{width:10px;height:10px;stroke:#fff;stroke-width:2.2}
+.sheet-tabs{display:flex;justify-content:center;margin:0 0 14px}
+.sheet-tabs .seg{margin:0}.sheet-tabs .seg button{width:auto;padding:0 12px;font-size:12px;font-family:var(--ui)}
+.sheet-foot{display:flex;gap:8px;margin-top:18px;align-items:center}
+.btn{height:24px;padding:0 14px;border-radius:6px;border:1px solid var(--line-strong);background:var(--field);color:var(--text);font:inherit;font-size:12px;cursor:default}
+.btn.blue{background:var(--accent);border-color:var(--accent);color:#fff}
+.ok{color:#28A745;font-size:12px;display:none}
+::-webkit-scrollbar{width:8px;height:8px}::-webkit-scrollbar-thumb{background:rgba(128,128,128,.35);border-radius:4px}::-webkit-scrollbar-track{background:transparent}
+/* history */
+.hist-split{flex:1;display:flex;flex-direction:column;min-height:0}
+.hist-detail{height:150px;flex:none;border-top:1px solid var(--line);display:flex;flex-direction:column}
+.hist-detail .hd-bar{height:30px;flex:none;display:flex;align-items:center;gap:12px;padding:0 10px;background:var(--toolbar);border-bottom:1px solid var(--line);font-size:11.5px;color:var(--text2);white-space:nowrap}
+.hist-detail pre{margin:0;flex:1;overflow:auto;padding:8px 12px;font-family:var(--mono);font-size:12px;line-height:1.6;user-select:text;white-space:pre-wrap}
+td.sqlcell{font-family:var(--mono);font-size:11.5px;max-width:420px}
+.src{display:inline-block;font-size:10.5px;padding:0 6px;height:16px;line-height:16px;border-radius:4px;background:var(--hover);color:var(--text2)}
+.src.edit{background:var(--dirty);color:var(--dirty-text)}
+.src.exp{background:var(--accent-soft);color:var(--accent)}
+.st-ok{color:#28A745}.st-err{color:#FF3B30}
+tr.err td.sqlcell{color:#FF3B30}
+.fresh td{animation:flash 1.6s ease-out}
+@keyframes flash{from{background:var(--accent-soft)}to{}}
+.status .link{cursor:default;color:var(--text2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1 1 auto;max-width:360px}
+.subbar,.subbar *{white-space:nowrap}.subbar>*{flex-shrink:0}
+.status .link:hover{color:var(--accent)}
+/* export sheet */
+.fmts{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:14px}
+.fmt{height:70px;border-radius:8px;border:1px solid var(--line);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-size:12px;cursor:default}
+.fmt small{font-size:10.5px;color:var(--text3)}
+.fmt .fi{width:26px;height:26px;border-radius:6px;display:grid;place-items:center;color:#fff;font-size:9px;font-weight:700}
+.fmt.on{border-color:var(--accent);background:var(--accent-soft)}
+.opts{display:grid;grid-template-columns:96px 1fr;gap:9px 10px;font-size:12px;align-items:start}
+.opts>label{text-align:right;color:var(--text2);padding-top:2px}
+.radios,.checks{display:flex;flex-direction:column;gap:6px}
+.radio{display:flex;align-items:center;gap:7px;cursor:default}
+.radio i{width:14px;height:14px;border-radius:50%;border:1px solid var(--line-strong);background:var(--field);flex:none}
+.radio.on i{border:4px solid var(--accent)}
+.radio small{color:var(--text3)}
+.cb{display:flex;align-items:center;gap:7px;cursor:default}
+.cb i{width:14px;height:14px;border-radius:4px;border:1px solid var(--line-strong);background:var(--field);display:grid;place-items:center;flex:none}
+.cb.on i{background:var(--accent);border-color:var(--accent)}
+.cb i svg{width:10px;height:10px;stroke:#fff;stroke-width:2.2;display:none}.cb.on i svg{display:block}
+.prog{height:4px;border-radius:2px;background:var(--line);overflow:hidden;flex:1;display:none}
+.prog b{display:block;height:100%;width:0;background:var(--accent);transition:width 1s ease-out}
+.toast{position:absolute;left:50%;bottom:40px;transform:translateX(-50%);background:rgba(30,30,32,.92);color:#fff;font-size:12px;padding:8px 14px;border-radius:8px;z-index:40;display:none;box-shadow:0 8px 24px rgba(0,0,0,.25);white-space:nowrap}
+/* inline preview: shrink to reply width */
+@media (max-width:1100px){body{padding:0;background:none}.proto-bar{display:none}.win{zoom:.565}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4"/></symbol>
+  <symbol id="i-query" viewBox="0 0 24 24"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M14 3v5h5M8 12h8M8 16h5"/></symbol>
+  <symbol id="i-table" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10"/></symbol>
+  <symbol id="i-view" viewBox="0 0 24 24"><path d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/></symbol>
+  <symbol id="i-fx" viewBox="0 0 24 24"><path d="M13 4.5c-2 0-2.6 1.2-3 3.2L8 19.5M6 9.5h7M14 11l5 7M19 11l-5 7"/></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.6"/><path d="M4.5 20c.8-4 3.8-6 7.5-6s6.7 2 7.5 6"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="6" cy="12" r=".9"/><circle cx="12" cy="12" r=".9"/><circle cx="18" cy="12" r=".9"/><rect x="3" y="7" width="18" height="10" rx="5"/></symbol>
+  <symbol id="i-backup" viewBox="0 0 24 24"><rect x="3.5" y="4" width="17" height="5" rx="1"/><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
+  <symbol id="i-model" viewBox="0 0 24 24"><rect x="3" y="4" width="7" height="6" rx="1"/><rect x="14" y="14" width="7" height="6" rx="1"/><path d="M6.5 10v4.5a2 2 0 0 0 2 2H14"/></symbol>
+  <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20h16M7 16v-4M12 16V7M17 16v-6"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/></symbol>
+  <symbol id="i-sidebar" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M9 4.5v15"/></symbol>
+  <symbol id="i-inspector" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M15 4.5v15"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-db" viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="7" ry="2.6"/><path d="M5 6v12c0 1.4 3.1 2.6 7 2.6s7-1.2 7-2.6V6M5 12c0 1.4 3.1 2.6 7 2.6s7-1.2 7-2.6"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 7a1.5 1.5 0 0 1 1.5-1.5h4l2 2h8A1.5 1.5 0 0 1 20.5 9v9a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 18z"/></symbol>
+  <symbol id="i-open" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></symbol>
+  <symbol id="i-design" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 12.5h9l1-12.5"/></symbol>
+  <symbol id="i-import" viewBox="0 0 24 24"><path d="M12 4v11m-4-4 4 4 4-4M5 19h14"/></symbol>
+  <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 15V4M8 8l4-4 4 4M5 19h14"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/></symbol>
+  <symbol id="i-grid4" viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="1.2"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.2"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.2"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.2"/></symbol>
+  <symbol id="i-detail" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M8 13h9M8 16h6"/></symbol>
+  <symbol id="i-filter" viewBox="0 0 24 24"><path d="M4 5h16l-6 7.5V19l-4-2v-4.5z"/></symbol>
+  <symbol id="i-sort" viewBox="0 0 24 24"><path d="M7 4v16m0 0-3-3m3 3 3-3M17 20V4m0 0-3 3m3-3 3 3"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4h-4"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 5v14l12-7z"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.5"/></symbol>
+  <symbol id="i-wand" viewBox="0 0 24 24"><path d="m4 20 11-11M14 4v3M19 9h-3M17.5 5.5l-2 2M9 4v2M20 15h-2"/></symbol>
+  <symbol id="i-save" viewBox="0 0 24 24"><path d="M5 4h11l3 3v12a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1z"/><path d="M8 4v5h7V4M8 20v-6h8v6"/></symbol>
+  <symbol id="i-left" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol>
+  <symbol id="i-history" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.4-5.7M4 4.5v4h4"/><path d="M12 8v4.5l3 1.8"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11" height="11" rx="1.5"/><path d="M15.5 8.5V5.5a1 1 0 0 0-1-1h-9a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h3"/></symbol>
+  <symbol id="i-explain" viewBox="0 0 24 24"><path d="M4 6h6M4 12h10M4 18h16M14 6h6"/></symbol>
+</svg>
+
+<div class="stage">
+  <div class="proto-bar">
+    <strong>Navidog 原型</strong>
+    <button id="bLight" class="on">浅色</button><button id="bDark">深色</button>
+    <span style="width:8px"></span>
+    <button id="bBlur">模拟窗口失焦</button>
+  </div>
+
+<div class="win" id="win">
+  <div class="toolbar">
+    <div class="lights"><i style="background:#FF5F57"></i><i style="background:#FEBC2E"></i><i style="background:#28C840"></i></div>
+    <button class="icon-btn on" id="tSide" title="显示/隐藏边栏" aria-label="边栏"><svg><use href="#i-sidebar"/></svg></button>
+    <span style="width:10px"></span>
+    <button class="tb-btn" id="tConn"><svg><use href="#i-plug"/></svg><span>连接</span></button>
+    <button class="tb-btn" id="tQuery"><svg><use href="#i-query"/></svg><span>新建查询</span></button>
+    <div class="tb-sep"></div>
+    <button class="tb-btn" id="tTable"><svg><use href="#i-table"/></svg><span>表</span></button>
+    <button class="tb-btn"><svg><use href="#i-view"/></svg><span>视图</span></button>
+    <button class="tb-btn"><svg><use href="#i-fx"/></svg><span>函数</span></button>
+    <button class="tb-btn"><svg><use href="#i-user"/></svg><span>用户</span></button>
+    <button class="tb-btn"><svg><use href="#i-more"/></svg><span>其他</span></button>
+    <div class="tb-sep"></div>
+    <button class="tb-btn"><svg><use href="#i-backup"/></svg><span>备份</span></button>
+    <button class="tb-btn"><svg><use href="#i-clock"/></svg><span>自动运行</span></button>
+    <button class="tb-btn"><svg><use href="#i-model"/></svg><span>模型</span></button>
+    <button class="tb-btn" id="tHist"><svg><use href="#i-history"/></svg><span>历史日志</span></button>
+    <button class="tb-btn dim"><svg><use href="#i-chart"/></svg><span>图表</span></button>
+    <div class="tb-spacer"></div>
+    <div class="search"><svg><use href="#i-search"/></svg>搜索对象（⌘F）</div>
+    <button class="icon-btn on" id="tInsp" title="显示/隐藏信息面板" aria-label="信息面板"><svg><use href="#i-inspector"/></svg></button>
+  </div>
+
+  <div class="main">
+    <aside class="side" id="side">
+      <div class="side-h">连接</div>
+      <div class="tree" id="tree"></div>
+      <div class="filter"><svg><use href="#i-search"/></svg>筛选</div>
+    </aside>
+
+    <section class="center">
+      <div class="tabs" id="tabs"></div>
+
+      <!-- Objects -->
+      <div class="pane" id="p-objects">
+        <div class="subbar">
+          <button class="sb-btn primary" id="oOpen"><svg><use href="#i-open"/></svg>打开表</button>
+          <button class="sb-btn"><svg><use href="#i-design"/></svg>设计表</button>
+          <button class="sb-btn"><svg><use href="#i-plus"/></svg>新建表</button>
+          <button class="sb-btn"><svg><use href="#i-trash"/></svg>删除表</button>
+          <button class="sb-btn"><svg><use href="#i-import"/></svg>导入</button>
+          <button class="sb-btn do-export"><svg><use href="#i-export"/></svg>导出</button>
+          <div class="seg" id="viewSeg">
+            <button data-v="list" title="列表" aria-label="列表"><svg><use href="#i-list"/></svg></button>
+            <button data-v="detail" class="on" title="详细信息" aria-label="详细信息"><svg><use href="#i-detail"/></svg></button>
+            <button data-v="tiles" title="图标" aria-label="图标"><svg><use href="#i-grid4"/></svg></button>
+          </div>
+          <div class="mini-search"><svg><use href="#i-search"/></svg>筛选表</div>
+        </div>
+        <div class="gridwrap"><table id="objTable"></table></div>
+        <div class="tiles" id="objTiles"></div>
+      </div>
+
+      <!-- Table data -->
+      <div class="pane" id="p-data">
+        <div class="subbar">
+          <button class="sb-btn"><svg><use href="#i-plus"/></svg>开始事务</button>
+          <button class="sb-btn" id="dFilterBtn"><svg><use href="#i-filter"/></svg>筛选</button>
+          <button class="sb-btn"><svg><use href="#i-sort"/></svg>排序</button>
+          <button class="sb-btn"><svg><use href="#i-import"/></svg>导入</button>
+          <button class="sb-btn do-export"><svg><use href="#i-export"/></svg>导出</button>
+          <div class="seg">
+            <button class="on" title="网格" aria-label="网格"><svg><use href="#i-table"/></svg></button>
+            <button title="表单" aria-label="表单"><svg><use href="#i-detail"/></svg></button>
+          </div>
+        </div>
+        <div class="fbar" id="fbar">
+          <span style="color:var(--text3)">筛选</span>
+          <span class="chip"><b>status</b><i>=</i>'paid'<span class="x"><svg><use href="#i-x"/></svg></span></span>
+          <span class="chip"><b>created_at</b><i>≥</i>'2026-12-01'<span class="x"><svg><use href="#i-x"/></svg></span></span>
+          <button class="sb-btn" style="color:var(--accent)">＋ 添加条件</button>
+          <span style="margin-left:auto;color:var(--text3)">WHERE status = 'paid' AND created_at &gt;= '2026-12-01'</span>
+        </div>
+        <div class="gridwrap"><table id="dataTable"></table></div>
+        <div class="botbar">
+          <button class="icon-btn" aria-label="添加行"><svg><use href="#i-plus"/></svg></button>
+          <button class="icon-btn" aria-label="删除行"><svg><use href="#i-minus"/></svg></button>
+          <button class="icon-btn" style="color:#28A745" aria-label="提交" id="dCommit"><svg><use href="#i-check"/></svg></button>
+          <button class="icon-btn" style="color:#FF3B30" aria-label="放弃"><svg><use href="#i-x"/></svg></button>
+          <button class="icon-btn" aria-label="刷新"><svg><use href="#i-refresh"/></svg></button>
+          <span class="pending" id="dPending">2 处未提交修改 · ⌘S 提交</span>
+          <span style="margin-left:12px;color:var(--text3);font-family:var(--mono);font-size:11px;overflow:hidden;text-overflow:ellipsis;min-width:0">SELECT * FROM `orders` WHERE … LIMIT 0,1000</span>
+          <div class="pager">
+            <button class="icon-btn" aria-label="上一页"><svg><use href="#i-left"/></svg></button>
+            <span>第 1 页 · 1–1000 / 48,213</span>
+            <button class="icon-btn" aria-label="下一页"><svg><use href="#i-chev"/></svg></button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Query -->
+      <div class="pane" id="p-query">
+        <div class="subbar">
+          <button class="sb-btn primary" id="qRun"><svg><use href="#i-play"/></svg>运行</button>
+          <button class="sb-btn dim"><svg><use href="#i-stop"/></svg>停止</button>
+          <button class="sb-btn"><svg><use href="#i-explain"/></svg>解释</button>
+          <button class="sb-btn"><svg><use href="#i-wand"/></svg>美化 SQL</button>
+          <button class="sb-btn"><svg><use href="#i-save"/></svg>保存</button>
+          <div class="dbsel"><span class="badge" style="background:#2F7FB8;width:13px;height:13px;font-size:7px">My</span>本地 MySQL 8</div>
+          <div class="dbsel"><svg><use href="#i-db"/></svg>shop<svg><use href="#i-down"/></svg></div>
+        </div>
+        <div class="editor">
+          <div class="gutter">1<br>2<br>3<br>4<br>5<br>6<br>7<br>8<br>9<br>10<br>11<br>12</div>
+<div class="code"><span class="cm">-- 本月各城市已支付订单汇总</span>
+<span class="kw">SELECT</span> u.city,
+       <span class="fn">COUNT</span>(o.id)            <span class="kw">AS</span> orders,
+       <span class="fn">SUM</span>(o.total_amount)    <span class="kw">AS</span> revenue,
+       <span class="fn">ROUND</span>(<span class="fn">AVG</span>(o.total_amount), <span class="nm">2</span>) <span class="kw">AS</span> avg_order
+<span class="kw">FROM</span>   orders o
+<span class="kw">JOIN</span>   users  u <span class="kw">ON</span> u.id = o.user_id
+<span class="kw">WHERE</span>  o.status = <span class="str">'paid'</span>
+  <span class="kw">AND</span>  o.created_at &gt;= <span class="str">'2026-12-01'</span>
+<span class="kw">GROUP BY</span> u.city
+<span class="kw">ORDER BY</span> revenue <span class="kw">DESC</span>;<span class="cur"> </span>
+</div>
+        </div>
+        <div class="splitter"></div>
+        <div class="rtabs" id="rtabs">
+          <div class="rtab" data-r="info">信息</div>
+          <div class="rtab on" data-r="r1">结果 1</div>
+          <div class="rtab" data-r="r2">结果 2</div>
+          <div class="rtab" data-r="profile">剖析</div>
+        </div>
+        <div class="gridwrap" id="qResult"><table id="resTable"></table></div>
+        <div class="msg" id="qMsg">[12:04:31] 查询 1：SELECT u.city, COUNT(o.id) …<br>&gt; OK，返回 8 行<br>&gt; 用时 0.043 s<br><br>[12:04:31] 查询 2：SHOW STATUS LIKE 'Handler_read%'<br>&gt; OK，返回 7 行<br>&gt; 用时 0.002 s</div>
+        <div class="botbar"><span id="qRows">8 行</span><span style="margin-left:14px" id="qTime">用时 0.043 s</span><span style="margin-left:auto;margin-right:8px">只读结果</span><button class="sb-btn do-export" data-src="result"><svg><use href="#i-export"/></svg>导出结果</button></div>
+      </div>
+
+      <!-- History -->
+      <div class="pane" id="p-history">
+        <div class="subbar">
+          <div class="mini-search" style="margin-left:0;width:220px"><svg><use href="#i-search"/></svg><input id="hSearch" placeholder="搜索 SQL、表名" style="border:0;outline:0;background:none;color:var(--text);font:inherit;width:100%"></div>
+          <div class="seg" id="hSeg" style="margin-left:8px">
+            <button data-f="all" class="on" style="width:auto;padding:0 10px;font-size:11.5px;font-family:var(--ui)">全部</button>
+            <button data-f="read" style="width:auto;padding:0 10px;font-size:11.5px;font-family:var(--ui)">查询</button>
+            <button data-f="write" style="width:auto;padding:0 10px;font-size:11.5px;font-family:var(--ui)">数据修改</button>
+            <button data-f="ddl" style="width:auto;padding:0 10px;font-size:11.5px;font-family:var(--ui)">结构变更</button>
+            <button data-f="err" style="width:auto;padding:0 10px;font-size:11.5px;font-family:var(--ui)">失败</button>
+          </div>
+          <div class="dbsel">所有连接<svg><use href="#i-down"/></svg></div>
+          <div class="dbsel">今天 12月15日<svg><use href="#i-down"/></svg></div>
+          <span style="flex:1"></span>
+          <button class="sb-btn" id="hExpSql"><svg><use href="#i-export"/></svg>导出 SQL</button>
+          <button class="sb-btn" id="hExpXls"><svg><use href="#i-export"/></svg>导出 Excel</button>
+        </div>
+        <div class="hist-split">
+          <div class="gridwrap"><table id="histTable"></table></div>
+          <div class="hist-detail">
+            <div class="hd-bar" id="hdMeta"></div>
+            <pre id="hdSql"></pre>
+          </div>
+        </div>
+      </div>
+
+      <div class="status">
+        <span id="stPath">本地 MySQL 8 › shop › 表</span>
+        <span class="link" id="stLast" title="打开历史日志"></span>
+        <div class="r"><span id="stInfo">8 张表</span><span>UTF-8</span><span>已连接 · 3 ms</span></div>
+      </div>
+    </section>
+
+    <aside class="insp" id="insp">
+      <div class="insp-tabs"><div class="seg"><button class="on">常规</button><button>DDL</button><button>用法</button></div></div>
+      <div class="insp-body" id="inspBody"></div>
+    </aside>
+  </div>
+
+  <div class="ctx" id="ctx">
+    <div data-act="open">打开表<kbd>↩</kbd></div>
+    <div>设计表<kbd>⌘D</kbd></div>
+    <div>新建表</div>
+    <hr>
+    <div>复制表结构</div>
+    <div>转储 SQL 文件…</div>
+    <div>导入向导…</div>
+    <div>导出向导…</div>
+    <hr>
+    <div>清空表</div>
+    <div class="danger">删除表…<kbd>⌫</kbd></div>
+    <hr>
+    <div>刷新<kbd>⌘R</kbd></div>
+  </div>
+
+  <div class="veil" id="veil"></div>
+  <div class="sheet" id="exp" style="width:560px">
+    <h3 id="expTitle">导出</h3>
+    <div class="fmts" id="fmts">
+      <div class="fmt on" data-f="xlsx"><span class="fi" style="background:#1F7A4D">XLS</span>Excel<small>.xlsx</small></div>
+      <div class="fmt" data-f="csv"><span class="fi" style="background:#6B7280">CSV</span>CSV<small>.csv</small></div>
+      <div class="fmt" data-f="sql"><span class="fi" style="background:#B4237A">SQL</span>SQL 脚本<small>.sql</small></div>
+      <div class="fmt" data-f="json"><span class="fi" style="background:#C2410C">{ }</span>JSON<small>.json</small></div>
+    </div>
+    <div class="opts">
+      <label>导出范围</label>
+      <div class="radios" id="expScope"></div>
+      <label>选项</label>
+      <div class="checks" id="expOpts"></div>
+      <label for="expPath" style="padding-top:5px">保存到</label>
+      <div class="row2"><input id="expPath" style="flex:1;height:24px;border-radius:5px;border:1px solid var(--line-strong);background:var(--field);color:var(--text);font:inherit;font-size:12px;padding:0 7px"><button class="btn">选择…</button></div>
+    </div>
+    <div class="sheet-foot">
+      <span class="cb on" style="font-size:12px"><i><svg><use href="#i-check"/></svg></i>完成后在访达中显示</span>
+      <div class="prog" id="expProg"><b></b></div>
+      <span style="flex:1" id="expGap"></span>
+      <button class="btn" id="expCancel">取消</button><button class="btn blue" id="expGo">导出</button>
+    </div>
+  </div>
+  <div class="toast" id="toast"></div>
+  <div class="sheet" id="sheet">
+    <h3>新建连接</h3>
+    <div class="engines" id="engines"></div>
+    <div class="sheet-tabs"><div class="seg"><button class="on">常规</button><button>高级</button><button>SSL</button><button>SSH</button><button>HTTP</button></div></div>
+    <div class="form">
+      <label for="f1">连接名</label><input id="f1" value="生产只读库">
+      <label for="f2">主机</label><div class="row2"><input id="f2" value="10.0.12.8" style="flex:1"><label for="f3" style="width:auto">端口</label><input id="f3" value="3306" style="width:70px"></div>
+      <label for="f4">用户名</label><input id="f4" value="readonly">
+      <label for="f5">密码</label><input id="f5" type="password" value="example">
+      <span></span><span class="check"><i><svg><use href="#i-check"/></svg></i>保存密码到系统钥匙串</span>
+      <label>分组</label><div class="fake" style="display:flex;align-items:center;justify-content:space-between">生产环境<svg style="width:11px;height:11px;color:var(--text3)"><use href="#i-down"/></svg></div>
+      <label>颜色标记</label><div class="row2"><i style="width:14px;height:14px;border-radius:50%;background:#FF3B30;box-shadow:0 0 0 2px var(--win),0 0 0 3.5px #FF3B30"></i><i style="width:14px;height:14px;border-radius:50%;background:#FF9500"></i><i style="width:14px;height:14px;border-radius:50%;background:#34C759"></i><i style="width:14px;height:14px;border-radius:50%;background:#007AFF"></i><i style="width:14px;height:14px;border-radius:50%;background:#AF52DE"></i><span style="color:var(--text3);margin-left:6px">生产连接用红色提醒</span></div>
+    </div>
+    <div class="sheet-foot">
+      <button class="btn" id="sTest">测试连接</button><span class="ok" id="sOk">✓ 连接成功 · MySQL 8.0.36 · 12 ms</span>
+      <span style="flex:1"></span>
+      <button class="btn" id="sCancel">取消</button><button class="btn blue" id="sSave">保存</button>
+    </div>
+  </div>
+</div>
+</div>
+
+<script>
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+const ic=n=>`<svg><use href="#i-${n}"/></svg>`;
+const ENG={my:['My','#2F7FB8'],pg:['Pg','#3B5B92'],lt:['Lt','#6B7280'],ms:['Ms','#B83B3B'],or:['Or','#C2410C'],rd:['Rd','#A23B2A'],mg:['Mg','#3F7D3A']};
+const badge=(e)=>`<span class="badge" style="background:${ENG[e][1]}">${ENG[e][0]}</span>`;
+
+/* ---------- tree ---------- */
+const tables=[
+ ['users','InnoDB',12840,'2.6 MB','2026-03-02','用户'],
+ ['orders','InnoDB',48213,'9.1 MB','2026-03-02','订单'],
+ ['order_items','InnoDB',131907,'14.3 MB','2026-03-02','订单明细'],
+ ['products','InnoDB',2318,'1.2 MB','2026-03-05','商品'],
+ ['categories','InnoDB',64,'16 KB','2026-03-05','商品分类'],
+ ['payments','InnoDB',46902,'6.0 MB','2026-04-11','支付流水'],
+ ['inventory','InnoDB',2318,'208 KB','2026-04-11','库存'],
+ ['coupons','InnoDB',412,'64 KB','2026-06-20','优惠券'],
+];
+let treeState={conn1:true,shop:true,tables:true};
+let selNode='tables';
+function treeHTML(){
+  const n=(id,depth,label,icon,opts={})=>`<div class="node ${opts.open?'open':''} ${selNode===id?'sel':''}" data-id="${id}" style="padding-left:${4+depth*14}px">
+    ${opts.leaf?'<span style="width:12px;flex:none"></span>':`<svg class="chev"><use href="#i-chev"/></svg>`}${icon}<span>${label}</span>${opts.tail||''}</div>`;
+  let h='';
+  h+=n('conn1',0,'本地 MySQL 8',badge('my'),{open:treeState.conn1,tail:'<span class="dot"></span>'});
+  if(treeState.conn1){
+    h+=n('information_schema',1,'information_schema',`<svg class="ico"><use href="#i-db"/></svg>`);
+    h+=n('shop',1,'shop',`<svg class="ico" style="color:var(--accent)"><use href="#i-db"/></svg>`,{open:treeState.shop});
+    if(treeState.shop){
+      h+=n('tables',2,'表',`<svg class="ico"><use href="#i-table"/></svg>`,{open:treeState.tables,tail:'<span class="cnt">8</span>'});
+      if(treeState.tables) tables.forEach(t=>h+=n('t:'+t[0],3,t[0],`<svg class="ico"><use href="#i-table"/></svg>`,{leaf:1}));
+      h+=n('views',2,'视图',`<svg class="ico"><use href="#i-view"/></svg>`,{tail:'<span class="cnt">3</span>'});
+      h+=n('funcs',2,'函数',`<svg class="ico"><use href="#i-fx"/></svg>`,{tail:'<span class="cnt">5</span>'});
+      h+=n('queries',2,'查询',`<svg class="ico"><use href="#i-query"/></svg>`,{tail:'<span class="cnt">12</span>'});
+      h+=n('backups',2,'备份',`<svg class="ico"><use href="#i-backup"/></svg>`);
+    }
+    h+=n('analytics',1,'analytics',`<svg class="ico"><use href="#i-db"/></svg>`);
+  }
+  h+=n('conn2',0,'Staging PostgreSQL',badge('pg'),{tail:'<span class="dot"></span>'});
+  h+=n('conn3',0,'报表库 SQL Server',badge('ms'));
+  h+=n('conn4',0,'本地 SQLite',badge('lt'));
+  h+=n('conn5',0,'缓存 Redis',badge('rd'));
+  return h;
+}
+function renderTree(){ $('#tree').innerHTML=treeHTML(); }
+$('#tree').addEventListener('click',e=>{
+  const el=e.target.closest('.node'); if(!el) return;
+  const id=el.dataset.id;
+  if(e.target.closest('.chev')||['conn1','shop','tables'].includes(id)&&selNode===id){ if(id in treeState) treeState[id]=!treeState[id]; }
+  selNode=id; renderTree();
+  if(id.startsWith('t:')){ selObj=id.slice(2); renderObjects(); renderInsp(); activate('objects'); }
+  if(id==='tables'){ activate('objects'); }
+});
+$('#tree').addEventListener('dblclick',e=>{
+  const el=e.target.closest('.node'); if(el&&el.dataset.id.startsWith('t:')) openData(el.dataset.id.slice(2));
+});
+
+/* ---------- objects ---------- */
+let selObj='orders', viewMode='detail';
+function renderObjects(){
+  $('#objTable').innerHTML=`<thead><tr><th style="width:220px">名</th>${viewMode==='detail'?'<th>引擎</th><th style="text-align:right">行</th><th style="text-align:right">数据长度</th><th>创建日期</th><th style="width:100%">注释</th>':'<th style="width:100%"></th>'}</tr></thead><tbody>`+
+   tables.map(t=>`<tr data-t="${t[0]}" class="${t[0]===selObj?'sel':''}"><td><span class="obj-ico">${ic('table')}${t[0]}</span></td>${viewMode==='detail'?`<td>${t[1]}</td><td class="num">${t[2].toLocaleString()}</td><td class="num">${t[3]}</td><td class="num" style="text-align:left">${t[4]}</td><td>${t[5]}</td>`:'<td></td>'}</tr>`).join('')+'</tbody>';
+  $('#objTiles').innerHTML=tables.map(t=>`<div class="tile ${t[0]===selObj?'sel':''}" data-t="${t[0]}">${ic('table')}<span>${t[0]}</span></div>`).join('');
+  $('#p-objects').classList.toggle('tiles-mode',viewMode==='tiles');
+}
+['#objTable','#objTiles'].forEach(s=>{
+  $(s).addEventListener('click',e=>{const r=e.target.closest('[data-t]'); if(!r) return; selObj=r.dataset.t; renderObjects(); renderInsp();});
+  $(s).addEventListener('dblclick',e=>{const r=e.target.closest('[data-t]'); if(r) openData(r.dataset.t);});
+  $(s).addEventListener('contextmenu',e=>{const r=e.target.closest('[data-t]'); if(!r) return; e.preventDefault(); selObj=r.dataset.t; renderObjects(); renderInsp(); showCtx(e);});
+});
+$('#viewSeg').addEventListener('click',e=>{const b=e.target.closest('button'); if(!b) return; viewMode=b.dataset.v; $$('#viewSeg button').forEach(x=>x.classList.toggle('on',x===b)); renderObjects();});
+$('#oOpen').onclick=()=>openData(selObj);
+
+/* ---------- inspector ---------- */
+function renderInsp(){
+  const t=tables.find(x=>x[0]===selObj);
+  $('#inspBody').innerHTML=`<div class="insp-title">${ic('table')}${t[0]}</div><div class="insp-sub">表 · shop · ${t[5]}</div>
+  <dl class="kv"><dt>行</dt><dd>${t[2].toLocaleString()}</dd><dt>引擎</dt><dd>${t[1]}</dd><dt>数据长度</dt><dd>${t[3]}</dd><dt>自动递增</dt><dd>${(t[2]+1).toLocaleString()}</dd><dt>字符集</dt><dd>utf8mb4</dd><dt>排序规则</dt><dd>utf8mb4_0900_ai_ci</dd><dt>创建日期</dt><dd>${t[4]} 10:21</dd><dt>修改日期</dt><dd>2026-12-14 18:02</dd></dl>
+  <h4>字段</h4><div class="cols"><div><b style="font-weight:500"><span class="pk">PK</span>id</b><span>bigint</span></div><div>user_id<span>bigint</span></div><div>status<span>varchar(16)</span></div><div>total_amount<span>decimal(10,2)</span></div><div>created_at<span>datetime</span></div></div>
+  <h4>DDL</h4><pre class="ddl">CREATE TABLE \`${t[0]}\` (
+  \`id\` bigint NOT NULL AUTO_INCREMENT,
+  \`user_id\` bigint NOT NULL,
+  \`status\` varchar(16) NOT NULL,
+  \`total_amount\` decimal(10,2),
+  \`created_at\` datetime NOT NULL,
+  PRIMARY KEY (\`id\`),
+  KEY \`idx_user\` (\`user_id\`)
+) ENGINE=InnoDB
+  COMMENT='${t[5]}';</pre>`;
+}
+
+/* ---------- data grid ---------- */
+const cities=['上海','北京','深圳','杭州','成都','广州','南京','武汉'];
+function rows(){
+  const out=[]; let seed=7;
+  const rnd=()=>{seed=(seed*9301+49297)%233280;return seed/233280;};
+  for(let i=0;i<60;i++){
+    const id=48213-i; const amt=(rnd()*900+20).toFixed(2);
+    const d=new Date(Date.UTC(2026,11,14-Math.floor(i/5),9+(i%10),(i*7)%60,(i*13)%60));
+    out.push([id,10000+Math.floor(rnd()*2840),'paid',amt,i%7===3?null:cities[i%8],i%5===2?null:'WX'+(8800000+id),d.toISOString().slice(0,19).replace('T',' ')]);
+  }
+  return out;
+}
+const DATA=rows();
+function renderData(){
+  const cols=['id','user_id','status','total_amount','ship_city','pay_ref','created_at'];
+  let h=`<thead><tr><th style="width:44px"></th>${cols.map((c,i)=>`<th>${i===0?'<span class="pk">PK</span>':''}${c}</th>`).join('')}<th style="width:100%"></th></tr></thead><tbody>`;
+  DATA.forEach((r,i)=>{
+    h+=`<tr class="${i===2?'sel':''}"><td class="rowno">${i+1}</td>`;
+    r.forEach((v,j)=>{
+      const dirty=(i===2&&j===3)||(i===2&&j===4);
+      const val=dirty? (j===3?'199.00':'苏州') : v;
+      const cls=[ v===null&&!dirty?'null':'', [0,1,3].includes(j)?'num':'', j===6||j===5?'mono':'', dirty?'dirty':'' ].join(' ');
+      h+=`<td class="${cls}">${val===null?'NULL':val}</td>`;
+    });
+    h+='<td></td></tr>';
+  });
+  h+=`<tr class="newrow"><td class="rowno">＊</td><td class="null num">(自动)</td><td class="num"></td><td>paid</td><td class="num"></td><td class="null">NULL</td><td class="null">NULL</td><td class="mono">CURRENT_TIMESTAMP</td><td></td></tr>`;
+  $('#dataTable').innerHTML=h+'</tbody>';
+}
+$('#dFilterBtn').onclick=()=>$('#fbar').classList.toggle('hidden');
+
+/* ---------- query result ---------- */
+function renderRes(){
+  const r=[['上海',612,'198,432.10','324.24'],['北京',540,'176,905.50','327.60'],['深圳',498,'161,220.00','323.73'],['杭州',377,'118,036.40','313.09'],['成都',341,'99,874.20','292.89'],['广州',322,'97,110.75','301.59'],['南京',214,'66,301.00','309.82'],['武汉',188,'55,920.30','297.45']];
+  $('#resTable').innerHTML=`<thead><tr><th style="width:44px"></th><th>city</th><th>orders</th><th>revenue</th><th>avg_order</th><th style="width:100%"></th></tr></thead><tbody>`+
+   r.map((x,i)=>`<tr><td class="rowno">${i+1}</td><td>${x[0]}</td><td class="num">${x[1]}</td><td class="num">${x[2]}</td><td class="num">${x[3]}</td><td></td></tr>`).join('')+'</tbody>';
+}
+$('#rtabs').addEventListener('click',e=>{const t=e.target.closest('.rtab'); if(!t) return; $$('.rtab').forEach(x=>x.classList.toggle('on',x===t));
+  const msg=t.dataset.r==='info'; $('#qMsg').style.display=msg?'block':'none'; $('#qResult').style.display=msg?'none':'block';});
+$('#qRun').onclick=()=>{ $('#qResult').style.opacity=.3; setTimeout(()=>$('#qResult').style.opacity=1,180); };
+
+/* ---------- tabs ---------- */
+let tabs=[{id:'objects',label:'对象',icon:'grid4',fixed:1}];
+let active='objects';
+function renderTabs(){
+  $('#tabs').innerHTML=tabs.map(t=>`<div class="tab ${t.id===active?'active':''}" data-id="${t.id}">${ic(t.icon)}<span style="overflow:hidden;text-overflow:ellipsis">${t.label}</span>${t.fixed?'':`<span class="x" data-close="${t.id}">${ic('x')}</span>`}</div>`).join('');
+}
+let inspAuto=false;
+function activate(id){
+  active=id; renderTabs();
+  // 历史日志不需要表信息面板：自动收起，离开时恢复
+  if(id==='history'&&!$('#insp').classList.contains('hidden')){ $('#insp').classList.add('hidden'); inspAuto=true; }
+  else if(id!=='history'&&inspAuto){ $('#insp').classList.remove('hidden'); inspAuto=false; }
+  $$('.pane').forEach(p=>p.classList.toggle('active',p.id==='p-'+(id.startsWith('data')?'data':id.startsWith('query')?'query':id)));
+  const info={objects:['本地 MySQL 8 › shop › 表','8 张表'],data:['本地 MySQL 8 › shop › orders','48,213 行 · 筛选后 1,000'],query:['本地 MySQL 8 › shop › 无标题查询','8 行 · 0.043 s'],history:['历史日志 · 所有连接',hist.length+' 条记录']};
+  const k=id.startsWith('data')?'data':id.startsWith('query')?'query':id==='history'?'history':'objects';
+  $('#stPath').textContent=info[k][0]; $('#stInfo').textContent=info[k][1];
+}
+function openData(t){
+  const id='data:'+t; if(!tabs.find(x=>x.id===id)) tabs.push({id,label:`${t} @shop (本地 MySQL 8) - 表`,icon:'table'});
+  activate(id);
+}
+function openQuery(){ if(!tabs.find(x=>x.id==='query1')) tabs.push({id:'query1',label:'无标题 - 查询',icon:'query'}); activate('query1'); }
+$('#tabs').addEventListener('click',e=>{
+  const c=e.target.closest('[data-close]'); if(c){ tabs=tabs.filter(t=>t.id!==c.dataset.close); activate('objects'); return; }
+  const t=e.target.closest('.tab'); if(t) activate(t.dataset.id);
+});
+$('#tQuery').onclick=openQuery;
+$('#tTable').onclick=()=>{selNode='tables';renderTree();activate('objects');};
+
+/* ---------- context menu ---------- */
+const ctx=$('#ctx');
+function showCtx(e){ const w=$('#win').getBoundingClientRect(); const z=parseFloat(getComputedStyle($('#win')).zoom)||1;
+  ctx.style.left=((e.clientX-w.left)/z+2)+'px'; ctx.style.top=((e.clientY-w.top)/z+2)+'px'; ctx.style.display='block'; }
+document.addEventListener('click',e=>{ if(!e.target.closest('.ctx')) ctx.style.display='none'; });
+ctx.addEventListener('click',e=>{ const d=e.target.closest('[data-act]'); ctx.style.display='none'; if(d) openData(selObj); });
+
+/* ---------- sheet ---------- */
+const engs=[['my','MySQL'],['pg','PostgreSQL'],['lt','SQLite'],['ms','SQL Server'],['or','Oracle'],['rd','Redis']];
+$('#engines').innerHTML=engs.map((e,i)=>`<div class="eng ${i===0?'on':''}" data-e="${e[0]}">${badge(e[0])}${e[1]}</div>`).join('');
+$('#engines').addEventListener('click',e=>{const x=e.target.closest('.eng'); if(!x) return; $$('.eng').forEach(n=>n.classList.toggle('on',n===x)); $('#f3').value={my:'3306',pg:'5432',lt:'—',ms:'1433',or:'1521',rd:'6379'}[x.dataset.e];});
+const sheet=(on)=>{ $('#sheet').style.display=$('#veil').style.display=on?'block':'none'; $('#sOk').style.display='none'; };
+$('#tConn').onclick=()=>sheet(true); $('#sCancel').onclick=$('#sSave').onclick=()=>sheet(false); $('#veil').onclick=()=>{sheet(false);closeExp();};
+$('#sTest').onclick=()=>$('#sOk').style.display='inline';
+
+/* ---------- SQL history ---------- */
+const KW=/\b(SELECT|FROM|WHERE|AND|OR|JOIN|LEFT|ON|AS|GROUP BY|ORDER BY|DESC|ASC|LIMIT|UPDATE|SET|INSERT INTO|VALUES|DELETE|ALTER TABLE|ADD COLUMN|ADD INDEX|CREATE TABLE|SHOW|LIKE|COUNT|SUM|AVG|ROUND|NOT NULL|DEFAULT|AFTER|START TRANSACTION|COMMIT|IN|IS|NULL)\b/g;
+const esc=t=>t.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+const hl=t=>esc(t).replace(/('[^']*')/g,'\u0001$1\u0002').replace(KW,'<span class="kw">$1</span>').replace(/\u0001(.*?)\u0002/g,'<span class="str">$1</span>');
+const C1='本地 MySQL 8', C2='Staging PostgreSQL';
+// [time, conn, db, source, kind, sql, ms, rows, ok, err]
+let hist=[
+ ['11:42:07',C1,'shop','查询编辑器','read',"SELECT u.city, COUNT(o.id) AS orders, SUM(o.total_amount) AS revenue, ROUND(AVG(o.total_amount), 2) AS avg_order FROM orders o JOIN users u ON u.id = o.user_id WHERE o.status = 'paid' AND o.created_at >= '2026-12-01' GROUP BY u.city ORDER BY revenue DESC",43,8,1],
+ ['11:41:52',C1,'shop','查询编辑器','read',"SELECT u.city, COUNT(o.id) AS orders FROM orders o JOIN user u ON u.id = o.user_id GROUP BY u.city",2,0,0,"1146 - Table 'shop.user' doesn't exist"],
+ ['11:38:20',C1,'shop','表格编辑','write',"UPDATE `orders` SET `total_amount` = 199.00, `ship_city` = '苏州' WHERE `id` = 48211",4,1,1],
+ ['11:38:20',C1,'shop','表格编辑','write',"START TRANSACTION",0,0,1],
+ ['11:36:03',C1,'shop','打开表','read',"SELECT * FROM `orders` WHERE status = 'paid' AND created_at >= '2026-12-01' LIMIT 0,1000",18,1000,1],
+ ['11:35:41',C1,'shop','打开表','read',"SELECT * FROM `orders` LIMIT 0,1000",21,1000,1],
+ ['11:31:15',C1,'shop','导出','read',"SELECT * FROM `payments`",612,46902,1],
+ ['11:22:48',C1,'shop','设计表','ddl',"ALTER TABLE `coupons` ADD COLUMN `expire_at` datetime NULL AFTER `discount`",37,0,1],
+ ['11:20:10',C1,'shop','对象浏览','read',"SHOW TABLE STATUS FROM `shop`",3,8,1],
+ ['10:58:33',C2,'public','查询编辑器','read',"SELECT id, email, created_at FROM users WHERE email LIKE '%@example.com' ORDER BY created_at DESC LIMIT 50",9,50,1],
+ ['10:57:02',C2,'public','表格编辑','write',"DELETE FROM users WHERE id IN (8812, 8813)",6,2,1],
+ ['10:40:19',C1,'shop','查询编辑器','write',"INSERT INTO categories (name, parent_id) VALUES ('户外装备', 3)",5,1,1],
+ ['10:12:44',C1,'shop','连接','read',"SHOW DATABASES",1,4,1],
+];
+let hFilter='all', hSel=0, hFresh=-1;
+const SRC_CLS={'表格编辑':'edit','导出':'exp'};
+function histView(){
+  const q=($('#hSearch').value||'').toLowerCase();
+  return hist.map((h,i)=>[h,i]).filter(([h])=>(hFilter==='all'||(hFilter==='err'?!h[8]:h[4]===hFilter))&&(!q||h[5].toLowerCase().includes(q)));
+}
+function renderHist(){
+  const v=histView();
+  $('#histTable').innerHTML=`<thead><tr><th>时间</th><th>连接</th><th>库</th><th>来源</th><th style="width:100%">SQL</th><th style="text-align:right">耗时</th><th style="text-align:right">行数</th><th>状态</th></tr></thead><tbody>`+
+   v.map(([h,i])=>`<tr data-h="${i}" class="${i===hSel?'sel':''} ${h[8]?'':'err'} ${i===hFresh?'fresh':''}"><td class="num" style="text-align:left">2026-12-15 ${h[0]}</td><td>${h[1]}</td><td>${h[2]}</td><td><span class="src ${SRC_CLS[h[3]]||''}">${h[3]}</span></td><td class="sqlcell">${esc(h[5])}</td><td class="num">${h[6]<1000?h[6]+' ms':(h[6]/1000).toFixed(2)+' s'}</td><td class="num">${h[8]?h[7].toLocaleString():'—'}</td><td>${h[8]?'<span class="st-ok">✓ 成功</span>':'<span class="st-err">✕ 失败</span>'}</td></tr>`).join('')+'</tbody>';
+  const h=hist[hSel];
+  $('#hdMeta').innerHTML=h?`<span>2026-12-15 ${h[0]}</span><span>${h[1]} › ${h[2]}</span><span>来源：${h[3]}</span>${h[8]?`<span>影响/返回 ${h[7].toLocaleString()} 行</span>`:`<span class="st-err">${esc(h[9])}</span>`}<span style="flex:1"></span><button class="sb-btn" id="hdCopy">${ic('copy')}复制</button><button class="sb-btn primary" id="hdOpen">${ic('query')}在查询编辑器中打开</button>`:'';
+  $('#hdSql').innerHTML=h?hl(h[5])+';':'';
+  const last=hist[0]; $('#stLast').innerHTML=`${ic('history').replace('<svg>','<svg style="width:11px;height:11px;vertical-align:-1px;margin-right:4px">')}最近 ${last[0]} · ${esc(last[5].slice(0,48))}…`;
+}
+function logSql(conn,db,src,kind,sql,ms,rows,ok=1,err){
+  const t=new Date(); const p=n=>String(n).padStart(2,'0');
+  hist.unshift([`${p(t.getHours())}:${p(t.getMinutes())}:${p(t.getSeconds())}`,conn,db,src,kind,sql,ms,rows,ok,err]);
+  hSel=0; hFresh=0; renderHist(); if(active==='history') activate('history');
+}
+$('#histTable').addEventListener('click',e=>{const r=e.target.closest('[data-h]'); if(!r) return; hSel=+r.dataset.h; hFresh=-1; renderHist();});
+$('#histTable').addEventListener('dblclick',e=>{const r=e.target.closest('[data-h]'); if(r) openQuery();});
+$('#hdMeta').addEventListener('click',e=>{ if(e.target.closest('#hdCopy')) toast('已复制到剪贴板'); if(e.target.closest('#hdOpen')) openQuery(); });
+$('#hSeg').addEventListener('click',e=>{const b=e.target.closest('button'); if(!b) return; hFilter=b.dataset.f; $$('#hSeg button').forEach(x=>x.classList.toggle('on',x===b)); renderHist();});
+$('#hSearch').addEventListener('input',renderHist);
+function openHist(){ if(!tabs.find(x=>x.id==='history')) tabs.push({id:'history',label:'历史日志',icon:'history'}); activate('history'); }
+$('#tHist').onclick=openHist; $('#stLast').onclick=openHist;
+// 导出 SQL：真实生成 .sql 文件下载
+$('#hExpSql').onclick=()=>{
+  const body=histView().reverse().map(([h])=>`-- 2026-12-15 ${h[0]} | ${h[1]} / ${h[2]} | ${h[3]} | ${h[6]} ms | ${h[8]?'成功':'失败: '+h[9]}\n${h[8]?'':'-- '}${h[5]};\n`).join('\n');
+  const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob(['-- 历史日志导出 2026-12-15\n\n'+body],{type:'text/plain'})); a.download='history_20261215.sql'; a.click();
+  toast('已导出 history_20261215.sql（失败的语句已注释）');
+};
+$('#hExpXls').onclick=()=>toast('已导出 history_20261215.xlsx · '+histView().length+' 行（原型演示）');
+// 执行查询 / 提交修改时写入历史
+$('#qRun').addEventListener('click',()=>logSql(C1,'shop','查询编辑器','read',hist.find(h=>h[3]==='查询编辑器'&&h[8])[5],Math.round(30+Math.random()*30),8));
+$('#dCommit').onclick=()=>{
+  logSql(C1,'shop','表格编辑','write',"START TRANSACTION",0,0);
+  logSql(C1,'shop','表格编辑','write',"UPDATE `orders` SET `total_amount` = 199.00, `ship_city` = '苏州' WHERE `id` = 48211",4,1);
+  logSql(C1,'shop','表格编辑','write',"COMMIT",1,0);
+  $$('#dataTable td.dirty').forEach(td=>td.classList.remove('dirty')); $('#dPending').style.display='none';
+  toast('已提交 1 行修改 · 3 条语句已记入历史日志');
+};
+
+/* ---------- export sheet ---------- */
+let expFmt='xlsx', expCtx={};
+const OPTS={
+  xlsx:[['包含列名（首行）',1],['冻结首行',1],['多张表时每张表一个工作表',1],['NULL 显示为空单元格',1]],
+  csv:[['包含列名（首行）',1],['UTF-8 带 BOM（Excel 打开不乱码）',1],['字段分隔符：逗号',1]],
+  sql:[['包含 CREATE TABLE 结构',1],['包含 INSERT 数据',1],['每条 INSERT 合并 500 行',1],['开头加 DROP TABLE IF EXISTS',0]],
+  json:[['数组格式（每行一个对象）',1],['美化缩进',0]],
+};
+function renderExp(){
+  $$('#fmts .fmt').forEach(f=>f.classList.toggle('on',f.dataset.f===expFmt));
+  $('#expOpts').innerHTML=OPTS[expFmt].map(o=>`<span class="cb ${o[1]?'on':''}"><i>${ic('check')}</i>${o[0]}</span>`).join('');
+  $('#expPath').value=`~/Downloads/${expCtx.file}_20261215.${expFmt}`;
+}
+function openExp(src){
+  const ctxs={
+    objects:{title:'导出表 · shop',file:selObj,scope:[[`选中的表：${selObj}`,'全部数据'],['shop 库的全部 8 张表','每张表一个文件或工作表']]},
+    data:{title:'导出 · orders',file:'orders',scope:[['当前筛选结果','1,000 行'],['按当前筛选条件的全部数据','约 12,407 行'],['整张表','48,213 行'],['选中的行','1 行']]},
+    result:{title:'导出查询结果',file:'query_result',scope:[['结果 1','8 行'],['重新执行并导出全部行','不受 LIMIT 限制']]},
+  };
+  expCtx=ctxs[src]; $('#expTitle').textContent=expCtx.title;
+  $('#expScope').innerHTML=expCtx.scope.map((s,i)=>`<span class="radio ${i===0?'on':''}"><i></i>${s[0]} <small>${s[1]}</small></span>`).join('');
+  expFmt='xlsx'; renderExp();
+  $('#expProg').style.display='none'; $('#expGap').style.display=''; $('#expProg b').style.width='0';
+  $('#exp').style.display=$('#veil').style.display='block';
+}
+document.addEventListener('click',e=>{
+  const b=e.target.closest('.do-export'); if(b){ openExp(b.dataset.src||(active.startsWith('data')?'data':'objects')); return; }
+  const f=e.target.closest('#fmts .fmt'); if(f){ expFmt=f.dataset.f; renderExp(); return; }
+  const r=e.target.closest('#expScope .radio'); if(r){ $$('#expScope .radio').forEach(x=>x.classList.toggle('on',x===r)); return; }
+  const c=e.target.closest('#expOpts .cb'); if(c) c.classList.toggle('on');
+});
+const closeExp=()=>{ $('#exp').style.display='none'; $('#veil').style.display='none'; };
+$('#expCancel').onclick=closeExp;
+$('#expGo').onclick=()=>{
+  $('#expGap').style.display='none'; $('#expProg').style.display='block'; requestAnimationFrame(()=>$('#expProg b').style.width='100%');
+  setTimeout(()=>{ closeExp(); const name=$('#expPath').value.split('/').pop();
+    logSql(C1,'shop','导出','read',expCtx.file==='query_result'?hist.find(h=>h[3]==='查询编辑器'&&h[8])[5]:`SELECT * FROM \`${expCtx.file}\``,Math.round(200+Math.random()*500),expCtx.file==='query_result'?8:1000);
+    toast(`已导出 ${name}`); },1100);
+};
+let toastT; function toast(m){ const t=$('#toast'); t.textContent=m; t.style.display='block'; clearTimeout(toastT); toastT=setTimeout(()=>t.style.display='none',2600); }
+
+/* ---------- toggles ---------- */
+$('#tSide').onclick=function(){ $('#side').classList.toggle('hidden'); this.classList.toggle('on'); };
+$('#tInsp').onclick=function(){ $('#insp').classList.toggle('hidden'); this.classList.toggle('on'); };
+const pick=(a,b,fn)=>{ $(a).onclick=()=>{ $(a).classList.add('on'); $(b).classList.remove('on'); fn(); }; };
+pick('#bLight','#bDark',()=>{ $('#win').classList.remove('dark'); document.body.classList.remove('page-dark'); });
+pick('#bDark','#bLight',()=>{ $('#win').classList.add('dark'); document.body.classList.add('page-dark'); });
+$('#bBlur').onclick=function(){ $('#win').classList.toggle('blur'); this.classList.toggle('on'); };
+
+/* ---------- init ---------- */
+renderTree(); renderObjects(); renderInsp(); renderData(); renderRes(); renderTabs(); renderHist();
+openData('orders'); openQuery(); activate('objects');
+/* 截图用：?s=data|query|sheet|ctx & dark & teal */
+const q=new URLSearchParams(location.search);
+if(q.has('dark')) $('#bDark').click(); 
+({hist:()=>openHist(),export:()=>{activate('data:orders');openExp('data');},exportsql:()=>{activate('data:orders');openExp('data');expFmt='sql';renderExp();},data:()=>activate('data:orders'),query:()=>activate('query1'),sheet:()=>sheet(true),
+  ctx:()=>{const r=$('#objTable tr[data-t="payments"]').getBoundingClientRect(); setTimeout(()=>showCtx({clientX:r.left+120,clientY:r.top+12}),0);}}[q.get('s')]||(()=>{}))();
+</script>
+</body>
+</html>
