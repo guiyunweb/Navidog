@@ -1,0 +1,33 @@
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import electron from 'electron'
+
+const directory = mkdtempSync(join(resolve('out'), 'navidog-selftest-'))
+try {
+  const result = spawnSync(
+    electron,
+    [
+      '--no-sandbox',
+      '--ozone-platform=headless',
+      '--disable-gpu',
+      '--user-data-dir=' + directory,
+      '.'
+    ],
+    {
+      env: { ...process.env, NAVIDOG_SELFTEST: '1', NAVIDOG_DATA_DIR: directory },
+      encoding: 'utf8',
+      timeout: 30000,
+      killSignal: 'SIGKILL'
+    }
+  )
+  if (result.stderr) process.stderr.write(result.stderr)
+  const report = JSON.parse(result.stdout.trim().split('\n').at(-1))
+  console.log(JSON.stringify(report))
+  process.exitCode = result.status === 0 && report.ok === true ? 0 : 1
+} catch (error) {
+  console.log(JSON.stringify({ ok: false, error: String(error) }))
+  process.exitCode = 1
+} finally {
+  rmSync(directory, { recursive: true, force: true, maxRetries: 3 })
+}
