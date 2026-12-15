@@ -1,0 +1,93 @@
+name: 打包 macOS / Windows
+
+on:
+  push:
+    tags: ['v*']        # 推送 v0.1.0 这样的标签：打包并发布到 Releases
+  workflow_dispatch:    # 在 Actions 页面手动运行：只打包，产物在运行详情里下载
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash   # Windows 默认是 PowerShell，前面命令失败可能被后面的成功覆盖
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS（Apple 芯片 + Intel）
+            os: macos-latest
+            args: --mac
+          - name: Windows x64
+            os: windows-latest
+            args: --win
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: npm
+
+      - name: 安装依赖
+        run: npm ci
+
+      - name: 类型检查、lint、测试
+        run: |
+          npm run typecheck
+          npm run lint
+          npm test
+
+      - name: 构建并打包
+        run: |
+          npx electron-vite build
+          npx electron-builder ${{ matrix.args }} --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+      - name: 检查 mac 应用签名状态
+        if: runner.os == 'macOS'
+        run: |
+          shopt -s nullglob
+          apps=(dist/mac*/Navidog.app)
+          [ ${#apps[@]} -eq 2 ] || { echo "应有 arm64、x64 两个应用，实际 ${#apps[@]} 个"; exit 1; }
+          for app in "${apps[@]}"; do
+            echo "== $app"
+            lipo -archs "$app/Contents/MacOS/Navidog"
+            codesign -dv --verbose=2 "$app" 2>&1 | grep -E 'Signature|Identifier|Format'
+            # 单独一行：失败时 bash -e 让整个步骤失败（写成 a && b 时失败会被吞掉）
+            codesign --verify --deep --strict "$app"
+            echo "签名校验通过"
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Navidog-${{ runner.os }}
+          path: |
+            dist/*.dmg
+            dist/*-setup.exe
+          if-no-files-found: error
+
+  release:
+    name: 发布到 GitHub Releases
+    needs: build
+    # 只有推送标签才发布；在 Actions 页面手动运行（即使选了标签）只打包不发布
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/*
+          draft: false
+          prerelease: true
+          generate_release_notes: true
