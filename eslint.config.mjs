@@ -8,6 +8,11 @@ import eslintPluginReactRefresh from 'eslint-plugin-react-refresh'
 export default defineConfig(
   { ignores: ['.work', '**/node_modules', '**/dist', '**/out'] },
   tseslint.configs.recommended,
+  {
+    // electron-builder 钩子是 CommonJS 脚本，只能用 require()
+    files: ['build/**/*.cjs'],
+    rules: { '@typescript-eslint/no-require-imports': 'off' }
+  },
   eslintPluginReact.configs.flat.recommended,
   eslintPluginReact.configs.flat['jsx-runtime'],
   {
