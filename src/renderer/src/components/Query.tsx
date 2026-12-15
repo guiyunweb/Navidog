@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { basicSetup, EditorView } from 'codemirror'
 import { keymap, placeholder } from '@codemirror/view'
-import { Prec } from '@codemirror/state'
-import { sql, SQLite } from '@codemirror/lang-sql'
+import { Compartment, Prec } from '@codemirror/state'
+import { sql, SQLite, MySQL } from '@codemirror/lang-sql'
 import type { Connection, QueryResult } from '../../../shared/api'
 import { Icon, Results } from './Common'
 
@@ -10,6 +10,8 @@ interface Props {
   active: boolean
   connection?: Connection
   connections: Connection[]
+  databases: string[]
+  currentDb?: string
   switchTo: (connection: Connection) => void
   completed: (id: number, sql: string) => void
 }
@@ -18,13 +20,18 @@ export default function Query({
   active,
   connection,
   connections,
+  databases,
+  currentDb,
   switchTo,
   completed
 }: Props): React.JSX.Element {
   const host = useRef<HTMLDivElement>(null)
   const editor = useRef<EditorView | null>(null)
   const runRef = useRef<() => void>(() => {})
-  const [running, setRunning] = useState(false)
+  const [dialect] = useState(() => new Compartment())
+  const [running, setRunning] = useState<Connection>()
+  const mysql = !!connection?.mysql
+  const ready = currentDb !== undefined
   const [last, setLast] = useState<{ id: number; message: string; result?: QueryResult }>()
   const [info, setInfo] = useState(true)
   const current = last?.id === connection?.id ? last : undefined
@@ -48,13 +55,18 @@ export default function Query({
           ])
         ),
         basicSetup,
-        sql({ dialect: SQLite }),
+        dialect.of(sql({ dialect: SQLite })),
         placeholder('输入 SQL，或选中一段语句运行…')
       ]
     })
     editor.current = view
     return () => view.destroy()
-  }, [])
+  }, [dialect])
+  useEffect(() => {
+    editor.current?.dispatch({
+      effects: dialect.reconfigure(sql({ dialect: mysql ? MySQL : SQLite }))
+    })
+  }, [dialect, mysql])
   useEffect(() => {
     if (active) {
       editor.current?.requestMeasure()
@@ -67,8 +79,23 @@ export default function Query({
     const { doc, selection } = editor.current.state
     const { from, to } = selection.main
     const text = from === to ? doc.toString() : doc.sliceString(from, to)
+    await execute(text)
+  }
+
+  async function stop(): Promise<void> {
+    if (!running?.mysql) return
+    try {
+      await window.navidog.cancel(running.id)
+    } catch (e) {
+      setLast({ id: running.id, message: String(e) })
+      setInfo(true)
+    }
+  }
+
+  async function execute(text: string): Promise<void> {
+    if (!connection || !ready || running) return
     const id = connection.id
-    setRunning(true)
+    setRunning(connection)
     try {
       const result = await window.navidog.query(id, text)
       setLast({
@@ -81,7 +108,7 @@ export default function Query({
       setLast({ id, message: String(e) })
       setInfo(true)
     } finally {
-      setRunning(false)
+      setRunning(undefined)
       if (text.trim()) completed(id, text)
     }
   }
@@ -106,32 +133,67 @@ export default function Query({
       <div className="subbar">
         <button
           className="sb-btn primary"
-          disabled={!connection || running}
+          disabled={!connection || !ready || !!running}
           onClick={run}
           title={shortcut}
         >
           <Icon name="play" />
           {running ? '执行中…' : '运行'}
         </button>
+        {(running ?? connection)?.mysql && (
+          <button
+            className="sb-btn st-err"
+            disabled={!running}
+            onClick={stop}
+            title={running ? '停止 · ' + running.name : '停止当前查询'}
+          >
+            停止
+          </button>
+        )}
         <div className="tb-sep" />
         <select
           aria-label="查询连接"
+          disabled={!!running}
           className="dbsel"
           value={connection?.id ?? ''}
-          onChange={(e) => switchTo(connections[e.target.selectedIndex])}
+          onChange={(e) => switchTo(connections.find((c) => c.id === Number(e.target.value))!)}
         >
-          {!connection && <option value="">请先连接 SQLite</option>}
+          {!connection && (
+            <option value="" disabled>
+              请先连接数据库
+            </option>
+          )}
           {connections.map((c) => (
             <option key={c.id} value={c.id}>
               {c.name}
             </option>
           ))}
         </select>
-        {connection && (
-          <span className="dbsel">
-            <Icon name="db" />
-            main
-          </span>
+        {mysql ? (
+          <select
+            aria-label="当前库"
+            className="dbsel"
+            value={currentDb ?? ''}
+            disabled={!ready || !!running}
+            onChange={(e) => execute('USE `' + e.target.value.replaceAll('`', '``') + '`')}
+          >
+            {!currentDb && (
+              <option value="" disabled>
+                {ready ? '选择当前库' : '等待连接…'}
+              </option>
+            )}
+            {currentDb && !databases.includes(currentDb) && <option>{currentDb}</option>}
+            {databases.map((db) => (
+              <option key={db}>{db}</option>
+            ))}
+          </select>
+        ) : (
+          connection && (
+            <span className="dbsel">
+              <Icon name="db" />
+              main
+            </span>
+          )
         )}
       </div>
       <div className="editor" ref={host} />

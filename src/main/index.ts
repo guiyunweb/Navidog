@@ -36,13 +36,26 @@ async function createWindow(): Promise<BrowserWindow> {
   return win
 }
 
+let closeWorker: (() => Promise<void>) | undefined
+let quitting = false
+
+// Let the database worker close MySQL sessions and SQLite files before quitting.
+app.on('before-quit', (event) => {
+  if (!closeWorker || quitting) return
+  event.preventDefault()
+  quitting = true
+  void closeWorker().finally(() => app.quit())
+})
+
 app
   .whenReady()
   .then(async () => {
-    startBridge(app.getPath('userData'), selftest)
+    closeWorker = startBridge(app.getPath('userData'), selftest)
     const win = await createWindow()
     if (selftest) {
-      await runSelftest(win, app.getPath('userData'))
+      const report = await runSelftest(win, app.getPath('userData'))
+      await closeWorker()
+      console.log(JSON.stringify(report))
       app.exit(0)
       return
     }

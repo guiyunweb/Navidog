@@ -15,6 +15,11 @@ export default function App(): React.JSX.Element {
   const [side, setSide] = useState(true)
   const [inspector, inspect] = useState(true)
   const [modal, setModal] = useState(false)
+  const [locked, setLocked] = useState<Connection>()
+  const [databases, setDatabases] = useState<string[]>([])
+  const [currentDb, setCurrentDb] = useState<string>()
+  const [browse, setBrowse] = useState<string>()
+  const database = browse ?? currentDb ?? ''
   const [connections, setConnections] = useState<Connection[]>([])
   const [connection, setConnection] = useState<Connection>()
   const [tables, setTables] = useState<TableInfo[]>([])
@@ -26,6 +31,7 @@ export default function App(): React.JSX.Element {
   const [error, setError] = useState('')
   const [last, setLast] = useState('')
   const [revision, refresh] = useState(0)
+  const engine = connection?.mysql ? 'MySQL' : 'SQLite'
   const selected = tables.find((t) => t.name === selectedName) ?? tables[0]
   const request = useRef(0)
 
@@ -36,7 +42,9 @@ export default function App(): React.JSX.Element {
       .then((items) => {
         if (!active) return
         setConnections(items)
-        setConnection(items[0])
+        const first = items.find((c) => !c.needsPassword)
+        setConnection(first)
+        setCurrentDb(first?.mysql ? undefined : 'main')
       })
       .catch((e) => setError(String(e)))
     return () => {
@@ -46,8 +54,33 @@ export default function App(): React.JSX.Element {
   useEffect(() => {
     if (!connection) return
     let active = true
+    // A slow tree refresh must not keep showing the previous query target.
     api
-      .listTables(connection.id)
+      .currentDatabase(connection.id)
+      .then((current) => {
+        if (active) setCurrentDb(current)
+      })
+      .catch((e) => {
+        if (active) setError(String(e))
+      })
+    api
+      .listDatabases(connection.id)
+      .then((names) => {
+        if (active) setDatabases(connection.mysql ? names : ['main'])
+      })
+      .catch((e) => {
+        if (active) setError(String(e))
+      })
+    return () => {
+      active = false
+    }
+  }, [connection, revision])
+
+  useEffect(() => {
+    if (!connection || !database) return
+    let active = true
+    api
+      .listTables(connection.id, database)
       .then((items) => {
         if (active) {
           setError('')
@@ -63,18 +96,27 @@ export default function App(): React.JSX.Element {
     return () => {
       active = false
     }
-  }, [connection, revision])
+  }, [connection, revision, database])
 
   function back(): void {
     request.current++
     setPreview(undefined)
   }
   function switchTo(c: Connection): void {
+    if (c.needsPassword) {
+      setLocked(c)
+      setModal(true)
+      return
+    }
     back()
+    setError('')
     if (connection !== c) {
       setTables([])
       select('')
       filter('')
+      setDatabases([])
+      setBrowse(undefined)
+      setCurrentDb(c.mysql ? undefined : 'main')
       setConnection(c)
     } else refresh((n) => n + 1)
     expand(true)
@@ -84,9 +126,10 @@ export default function App(): React.JSX.Element {
     if (!connection) return
     const seq = ++request.current
     show('对象')
+    setPreview(undefined)
     select(t.name)
     try {
-      const result = await api.openTable(connection.id, t.name)
+      const result = await api.openTable(connection.id, t.name, database)
       if (seq === request.current) {
         setPreview(result)
         setLast('打开表 · ' + t.name)
@@ -104,6 +147,10 @@ export default function App(): React.JSX.Element {
     setLast(sql)
     if (id === connection?.id) {
       back()
+      if (connection.mysql) {
+        setCurrentDb(undefined)
+        if (!browse) setTables([])
+      }
       refresh((n) => n + 1)
     }
   }
@@ -172,7 +219,9 @@ export default function App(): React.JSX.Element {
                   <div key={c.id}>
                     <button
                       className={`node ${isOpen ? 'open' : ''} ${current && !preview ? 'sel' : ''}`}
-                      title={c.path}
+                      title={
+                        c.mysql ? c.mysql.user + '@' + c.mysql.host + ':' + c.mysql.port : c.path
+                      }
                       aria-expanded={isOpen}
                       onClick={() => {
                         objects()
@@ -181,23 +230,50 @@ export default function App(): React.JSX.Element {
                       }}
                     >
                       <Icon name="chev" className="chev" />
-                      <span className="badge">Lt</span>
+                      <span className="badge">{c.mysql ? 'My' : 'Lt'}</span>
                       <span className="ellipsis">{c.name}</span>
                       {current && !error && <span className="dot" />}
                     </button>
                     {isOpen &&
-                      tables
-                        .filter((t) => visible(t.name) || visible(c.name))
-                        .map((t) => (
-                          <button
-                            key={t.name}
-                            className={'node child' + (preview && selected === t ? ' sel' : '')}
-                            onClick={() => open(t)}
-                          >
-                            <Icon className="ico" name="table" />
-                            <span className="ellipsis">{t.name}</span>
-                          </button>
-                        ))}
+                      databases.map((db) => {
+                        const openDb = database === db
+                        if (!visible(db) && !visible(c.name) && !openDb) return null
+                        return (
+                          <div key={db}>
+                            <button
+                              className={'node database' + (openDb ? ' open' : '')}
+                              aria-expanded={openDb}
+                              onClick={() => {
+                                objects()
+                                setBrowse(openDb ? '' : db)
+                                setTables([])
+                                select('')
+                                filter('')
+                                setError('')
+                              }}
+                            >
+                              <Icon name="chev" className="chev" />
+                              <Icon name="db" className="ico" />
+                              <span className="ellipsis">{db}</span>
+                            </button>
+                            {openDb &&
+                              tables
+                                .filter((t) => visible(t.name) || visible(c.name) || visible(db))
+                                .map((t) => (
+                                  <button
+                                    key={t.name}
+                                    className={
+                                      'node child' + (preview && selected === t ? ' sel' : '')
+                                    }
+                                    onClick={() => open(t)}
+                                  >
+                                    <Icon className="ico" name="table" />
+                                    <span className="ellipsis">{t.name}</span>
+                                  </button>
+                                ))}
+                          </div>
+                        )
+                      })}
                   </div>
                 )
               })}
@@ -232,19 +308,35 @@ export default function App(): React.JSX.Element {
           )}
           {tab === '对象' && (
             <Objects
-              {...{ connection, tables, selected, select, open, preview, back, search, filter }}
+              {...{
+                connection,
+                database,
+                tables,
+                selected,
+                select,
+                open,
+                preview,
+                back,
+                search,
+                filter
+              }}
               refresh={() => refresh((n) => n + 1)}
               create={() => setModal(true)}
               query={() => show('查询')}
             />
           )}
-          <Query active={tab === '查询'} {...{ connection, connections, switchTo, completed }} />
+          <Query
+            active={tab === '查询'}
+            {...{ connection, connections, switchTo, completed, databases, currentDb }}
+          />
           {tab === '历史日志' && <History connections={connections} />}
           <footer className="status">
             <span className="ellipsis">
               {connection
                 ? connection.name +
-                  ' › main › ' +
+                  ' › ' +
+                  ((tab === '查询' ? currentDb : database) || '未选库') +
+                  ' › ' +
                   (preview && tab === '对象' ? selected?.name : tab)
                 : '未连接'}
             </span>
@@ -254,7 +346,7 @@ export default function App(): React.JSX.Element {
             <div className="r">
               <span>{tables.length} 张表</span>
               <span>UTF-8</span>
-              <span>SQLite</span>
+              <span>{engine}</span>
             </div>
           </footer>
         </section>
@@ -265,16 +357,24 @@ export default function App(): React.JSX.Element {
                 <Icon name={selected ? 'table' : 'db'} />
                 {selected?.name ?? connection.name}
               </div>
-              <div className="insp-sub">{connection.path}</div>
+              <div className="insp-sub">
+                {connection.mysql
+                  ? connection.mysql.user +
+                    '@' +
+                    connection.mysql.host +
+                    ':' +
+                    connection.mysql.port
+                  : connection.path}
+              </div>
               <dl className="kv">
                 <dt>连接</dt>
                 <dd>{connection.name}</dd>
                 <dt>数据库</dt>
-                <dd>main</dd>
+                <dd>{database || '未选库'}</dd>
                 <dt>引擎</dt>
-                <dd>SQLite</dd>
+                <dd>{engine}</dd>
               </dl>
-              {selected && (
+              {selected?.ddl && (
                 <>
                   <h4>建表 SQL</h4>
                   <pre className="ddl">{selected.ddl}</pre>
@@ -286,9 +386,16 @@ export default function App(): React.JSX.Element {
       </main>
       {modal && (
         <Connect
-          cancel={() => setModal(false)}
+          locked={locked}
+          cancel={() => {
+            setLocked(undefined)
+            setModal(false)
+          }}
           save={(c) => {
-            setConnections((prev) => [...prev, c])
+            setConnections((prev) =>
+              locked ? prev.map((item) => (item.id === c.id ? c : item)) : [...prev, c]
+            )
+            setLocked(undefined)
             switchTo(c)
             setModal(false)
             show('对象')

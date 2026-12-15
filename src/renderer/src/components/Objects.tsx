@@ -4,6 +4,7 @@ import { Icon, Results, Search } from './Common'
 
 interface Props {
   connection?: Connection
+  database: string
   tables: TableInfo[]
   selected?: TableInfo
   select: (name: string) => void
@@ -19,6 +20,7 @@ interface Props {
 
 export default function Objects({
   connection,
+  database,
   tables,
   selected,
   select,
@@ -87,7 +89,7 @@ export default function Objects({
       {!connection ? (
         <div className="empty">
           <Icon name="db" />
-          <strong>连接 SQLite 数据库</strong>选择已有文件，或新建一个本地数据库。
+          <strong>新建数据库连接</strong>选择 SQLite 文件或连接 MySQL 服务器。
           <button className="btn blue" onClick={create}>
             新建连接
           </button>
@@ -95,7 +97,7 @@ export default function Objects({
       ) : !matches.length ? (
         <div className="empty">
           <Icon name="table" />
-          {tables.length ? '没有匹配的表' : '数据库中暂无表'}
+          {!database ? '请从侧栏选择数据库' : tables.length ? '没有匹配的表' : '数据库中暂无表'}
           {!tables.length && (
             <button className="btn" onClick={query}>
               打开查询编辑器
@@ -124,7 +126,7 @@ export default function Objects({
                 <th>名</th>
                 <th>引擎</th>
                 <th>库</th>
-                <th>建表 SQL</th>
+                {!connection.mysql && <th>建表 SQL</th>}
               </tr>
             </thead>
             <tbody>
@@ -141,9 +143,9 @@ export default function Objects({
                       {t.name}
                     </span>
                   </td>
-                  <td>SQLite</td>
-                  <td>main</td>
-                  <td className="sqlcell">{t.ddl}</td>
+                  <td>{connection.mysql ? 'MySQL' : 'SQLite'}</td>
+                  <td>{database}</td>
+                  {!connection.mysql && <td className="sqlcell">{t.ddl}</td>}
                 </tr>
               ))}
             </tbody>

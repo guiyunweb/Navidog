@@ -1,8 +1,8 @@
-import { DatabaseSync, type SQLOutputValue } from 'node:sqlite'
+import { constants, DatabaseSync, type SQLOutputValue } from 'node:sqlite'
+import { resolve } from 'node:path'
 import type { Cell, HistoryEntry, QueryResult, TableInfo } from '../../shared/api'
-import type { Driver } from './driver'
-
-type Log = (entry: Omit<HistoryEntry, 'id'>) => void
+import { APP_DATA_ERROR } from './app-data'
+import { timestamp, type Driver, type Log } from './driver'
 
 function cell(value: SQLOutputValue): Cell {
   if (typeof value === 'bigint') {
@@ -45,37 +45,64 @@ function failedStatement(input: string): string {
   return input
 }
 
-function timestamp(): string {
-  const now = new Date()
-  return new Date(now.getTime() - now.getTimezoneOffset() * 60000)
-    .toISOString()
-    .slice(0, 19)
-    .replace('T', ' ')
-}
-
 export class SqliteDriver implements Driver {
+  readonly database = 'main'
   private db?: DatabaseSync
+  private denied?: string
 
   constructor(
     private connection: { name: string; path: string },
-    private log: Log
+    private log: Log,
+    private isAppData: (path: string) => boolean = () => false
   ) {}
 
-  connect(): void {
-    this.db ??= new DatabaseSync(this.connection.path)
+  async connect(): Promise<void> {
+    if (this.isAppData(this.connection.path)) throw new Error(APP_DATA_ERROR)
+    if (this.db) return
+    const db = new DatabaseSync(this.connection.path)
+    // Refuse before SQLite opens (and creates) the file. Node 22 lacks setAuthorizer;
+    // checkAttached below still catches it afterwards there.
+    db.setAuthorizer?.((action, file) => {
+      if (action !== constants.SQLITE_ATTACH) return constants.SQLITE_OK
+      this.denied = this.attachRefusal(file)
+      return this.denied ? constants.SQLITE_DENY : constants.SQLITE_OK
+    })
+    this.db = db
   }
 
-  close(): void {
+  private attachRefusal(file: string | null): string | undefined {
+    // SQLite passes no name when the file is an expression rather than a string literal.
+    if (file === null) return 'ATTACH 的文件名必须是字符串字面量'
+    let path = file
+    if (/^file:/i.test(path)) {
+      path = path.slice(5).split(/[?#]/)[0]
+      if (path.startsWith('//')) path = path.slice(path.indexOf('/', 2))
+      path = decodeURIComponent(path)
+    }
+    if (!path || path === ':memory:') return undefined
+    return this.isAppData(resolve(path)) ? APP_DATA_ERROR : undefined
+  }
+
+  // ATTACH accepts any expression and URI, so check the files SQLite actually opened.
+  private checkAttached(db: DatabaseSync): void {
+    for (const { name, file } of db.prepare('PRAGMA database_list').all()) {
+      if (!this.isAppData(String(file ?? ''))) continue
+      if (name !== 'main') db.exec(`DETACH "${String(name).replaceAll('"', '""')}"`)
+      throw new Error(APP_DATA_ERROR)
+    }
+  }
+
+  async close(): Promise<void> {
     this.db?.close()
     this.db = undefined
   }
 
-  listDatabases(): string[] {
+  async listDatabases(): Promise<string[]> {
     const result = this.execute('PRAGMA database_list', '对象浏览')
     return result.rows.map((row) => String(row[1]))
   }
 
-  listTables(): TableInfo[] {
+  async listTables(): Promise<TableInfo[]> {
     const result = this.execute(
       "SELECT name, sql FROM main.sqlite_schema WHERE type = 'table' AND name NOT GLOB 'sqlite_*' ORDER BY name",
       '对象浏览'
@@ -83,11 +110,11 @@ export class SqliteDriver implements Driver {
     return result.rows.map(([name, ddl]) => ({ name: String(name), ddl: String(ddl) }))
   }
 
-  openTable(table: string): QueryResult {
+  async openTable(table: string): Promise<QueryResult> {
     return this.execute(`SELECT * FROM main."${table.replaceAll('"', '""')}" LIMIT 1000`, '打开表')
   }
 
-  query(sql: string): QueryResult {
+  async query(sql: string): Promise<QueryResult> {
     return this.execute(sql, '查询编辑器')
   }
 
@@ -120,17 +147,21 @@ export class SqliteDriver implements Driver {
           }
         } else {
           const { changes } = statement.run()
+          this.checkAttached(this.db)
           // sqlite3_changes retains the preceding DML count for DDL and transaction control.
           if (/^(INSERT|UPDATE|DELETE|REPLACE|WITH)\b/i.test(sql.replace(trivia, ''))) {
             rowCount = Number(changes)
           }
         }
         result = { columns, rows, rowCount, ms: 0 }
-      } catch (cause) {
+      } catch (thrown) {
+        let cause = thrown
+        if (this.denied) cause = new Error(this.denied)
         if (sql === remaining) sql = failedStatement(sql)
         error = cause instanceof Error ? cause.message : String(cause)
         throw cause
       } finally {
+        this.denied = undefined
         const ms = Math.round((performance.now() - start) * 1000) / 1000
         if (result && error === null) result.ms = ms
         this.safeLog({

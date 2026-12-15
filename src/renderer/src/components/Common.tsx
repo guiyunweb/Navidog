@@ -66,7 +66,8 @@ export function Results({ result }: { result: QueryResult }): React.JSX.Element 
       </div>
       <div className="botbar">
         <span>
-          {result.rowCount} 行{result.rowCount > result.rows.length ? '（显示前 1000 行）' : ''}
+          {result.capped ? `${result.rows.length}+` : result.rowCount} 行
+          {result.rowCount > result.rows.length ? '（显示前 1000 行）' : ''}
         </span>
         <span>用时 {result.ms} ms</span>
         <span>只读结果</span>
