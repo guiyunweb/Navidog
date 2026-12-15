@@ -99,6 +99,7 @@ export class DatabaseService {
   private connections(): Connection[] {
     return this.store.connections().map((c) => ({
       ...c,
+      connected: this.drivers.has(c.id),
       needsPassword: (c.needsPassword || this.locked.has(c.id)) && !this.drivers.has(c.id),
       needsSshSecret: Boolean(c.needsSshSecret && !this.drivers.has(c.id))
     }))
@@ -169,7 +170,7 @@ export class DatabaseService {
         mysql.ssh?.enabled ? await this.encrypt(sshSecret) : undefined
       )
       this.drivers.set(saved.id, Promise.resolve(driver))
-      return saved
+      return { ...saved, connected: true }
     } catch (error) {
       await driver.close()
       throw error
@@ -188,14 +189,17 @@ export class DatabaseService {
     if (this.connections().some((c) => c.id !== id && c.name === name)) {
       throw new Error('连接名已存在')
     }
+    const wasOpen = this.drivers.has(id)
     const existingPwd =
       password !== undefined
         ? password
-        : await this.decryptStored(id, 'password').catch(() => undefined)
+        : wasOpen
+          ? await this.decryptStored(id, 'password').catch(() => undefined)
+          : undefined
     const existingSsh =
       sshSecret !== undefined
         ? sshSecret
-        : mysql.ssh?.enabled
+        : mysql.ssh?.enabled && wasOpen
           ? await this.decryptStored(id, 'ssh').catch(() => '')
           : ''
 
@@ -220,15 +224,13 @@ export class DatabaseService {
         )
         this.drivers.set(id, Promise.resolve(driver))
         this.locked.delete(id)
-        return { ...updated, needsPassword: false, needsSshSecret: false }
+        return { ...updated, connected: true, needsPassword: false, needsSshSecret: false }
       } catch (err) {
-        // Revert? No — throw so user knows updated settings failed to connect, or keep saved?
-        // Actually revert to previous options if test connect fails so invalid config isn't saved.
         this.store.update(id, existing.name, existing.mysql)
         throw err
       }
     }
-    return updated
+    return { ...updated, connected: false }
   }
 
   private async disconnect(id: number): Promise<void> {
@@ -283,7 +285,7 @@ export class DatabaseService {
         connection.mysql.ssh?.enabled ? await this.encrypt(sshSecret) : undefined
       )
       this.locked.delete(id)
-      return { ...connection, needsPassword: false, needsSshSecret: false }
+      return { ...connection, connected: true, needsPassword: false, needsSshSecret: false }
     } catch (cause) {
       this.drivers.delete(id)
       await opening.then(
@@ -592,6 +594,13 @@ export class DatabaseService {
         return this.deleteConnection(request.id)
       case 'disconnect':
         return this.disconnect(request.id)
+      case 'openConnection':
+        return this.use(request.id, (d) => d.serverInfo())
+      case 'connectionInfo':
+        if (!this.drivers.has(request.id)) return { connected: false, version: '', sessions: 0 }
+        return this.use(request.id, (d) => d.serverInfo())
+      case 'databaseInfo':
+        return this.use(request.id, (d) => d.databaseInfo(request.database))
       case 'unlock':
         return this.unlock(request.id, request.password, request.sshSecret)
       case 'listDatabases':

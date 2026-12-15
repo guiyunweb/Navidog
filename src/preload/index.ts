@@ -23,6 +23,9 @@ const api: NavidogApi = {
   updateMysql: (id, name, options, password, sshSecret) =>
     invoke({ action: 'updateMysql', id, name, options, password, sshSecret }),
   deleteConnection: (id) => invoke({ action: 'deleteConnection', id }),
+  openConnection: (id) => invoke({ action: 'openConnection', id }),
+  connectionInfo: (id) => invoke({ action: 'connectionInfo', id }),
+  databaseInfo: (id, database) => invoke({ action: 'databaseInfo', id, database }),
   disconnect: (id) => invoke({ action: 'disconnect', id }),
   unlock: (id, password, sshSecret) => invoke({ action: 'unlock', id, password, sshSecret }),
   currentDatabase: (id) => invoke({ action: 'currentDatabase', id }),

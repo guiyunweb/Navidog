@@ -185,12 +185,26 @@ test('failed initial database selection is logged', async () => {
 test('connection replies and navidog.db never contain the plaintext password, prompts again on restart', async () => {
   const connections = await service.handle({ action: 'connections' })
   expect(connections).toEqual([
-    { id, name: 'local', mysql: options, needsPassword: false, needsSshSecret: false }
+    {
+      id,
+      name: 'local',
+      mysql: options,
+      needsPassword: false,
+      needsSshSecret: false,
+      connected: true
+    }
   ])
   const reopened = new DatabaseService(directory)
   try {
     expect(await reopened.handle({ action: 'connections' })).toEqual([
-      { id, name: 'local', mysql: options, needsPassword: true, needsSshSecret: false }
+      {
+        id,
+        name: 'local',
+        mysql: options,
+        needsPassword: true,
+        needsSshSecret: false,
+        connected: false
+      }
     ])
     const unlocked = await reopened.handle({ action: 'unlock', id, password })
     expect([unlocked]).toEqual(connections)
@@ -666,9 +680,41 @@ test('testMysql returns server version and latency', async () => {
   expect(res.ms).toBeGreaterThanOrEqual(0)
 })
 
-test('supports updateMysql and deleteConnection', async () => {
+test('supports openConnection, connectionInfo, databaseInfo, updateMysql, disconnect and deleteConnection', async () => {
   await isolated(async (db) => {
     const cid = await add(db)
+    const info = (await db.handle({ action: 'connectionInfo', id: cid })) as {
+      connected: boolean
+      version: string
+      sessions: number
+    }
+    expect(info.connected).toBe(true)
+    expect(info.version).toMatch(/^8\.4/)
+    expect(info.sessions).toBeGreaterThanOrEqual(1)
+
+    const dbInfo = (await db.handle({
+      action: 'databaseInfo',
+      id: cid,
+      database: 'sample'
+    })) as { name: string; charset: string; collation: string }
+    expect(dbInfo.name).toBe('sample')
+    expect(dbInfo.charset).toBeTruthy()
+    expect(dbInfo.collation).toBeTruthy()
+
+    // Close & reopen connection
+    await db.handle({ action: 'disconnect', id: cid })
+    expect(await db.handle({ action: 'connectionInfo', id: cid })).toEqual({
+      connected: false,
+      version: '',
+      sessions: 0
+    })
+    const reopenedInfo = (await db.handle({ action: 'openConnection', id: cid })) as {
+      connected: boolean
+      version: string
+    }
+    expect(reopenedInfo.connected).toBe(true)
+    expect(reopenedInfo.version).toMatch(/^8\.4/)
+
     const updated = (await db.handle({
       action: 'updateMysql',
       id: cid,

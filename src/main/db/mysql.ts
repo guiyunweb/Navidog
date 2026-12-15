@@ -11,6 +11,8 @@ import { connect as tcp, isIP } from 'node:net'
 import type {
   Cell,
   ColumnInfo,
+  ConnectionRuntimeInfo,
+  DatabaseInfo,
   ErModel,
   ErRelation,
   ErTable,
@@ -316,6 +318,34 @@ export class MysqlDriver {
   async listDatabases(): Promise<string[]> {
     const result = await this.browse('SHOW DATABASES', '')
     return result.rows.map(([name]) => String(name))
+  }
+
+  async serverInfo(): Promise<ConnectionRuntimeInfo> {
+    const [verRes, sessRes] = await Promise.all([
+      this.browse('SELECT VERSION()', '', '对象浏览', 1),
+      this.browse("SHOW STATUS LIKE 'Threads_connected'", '', '对象浏览', 1)
+    ])
+    return {
+      connected: true,
+      version: String(verRes.rows[0]?.[0] ?? ''),
+      sessions: Number(sessRes.rows[0]?.[1] ?? 1)
+    }
+  }
+
+  async databaseInfo(database: string): Promise<DatabaseInfo> {
+    const res = await this.browse(
+      `SELECT SCHEMA_NAME, IFNULL(DEFAULT_CHARACTER_SET_NAME, ''), IFNULL(DEFAULT_COLLATION_NAME, '')
+       FROM information_schema.SCHEMATA
+       WHERE SCHEMA_NAME = ${sqlLiteral(database)}`,
+      database,
+      '对象浏览',
+      1
+    )
+    return {
+      name: String(res.rows[0]?.[0] ?? database),
+      charset: String(res.rows[0]?.[1] ?? ''),
+      collation: String(res.rows[0]?.[2] ?? '')
+    }
   }
 
   async listTables(database = this.database): Promise<TableInfo[]> {

@@ -1,6 +1,6 @@
 {
   "name": "navidog",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Navidog MySQL desktop client",
   "main": "./out/main/index.js",
   "scripts": {

@@ -119,7 +119,7 @@ async function testMysqlWindow(
         }
         throw new Error('DOM 未出现 ' + selector)
       }
-      await waitFor('body:not(:has(dialog)) .node.database.open + .node.child')
+      await waitFor('body:not(:has(dialog)) .node.child')
       document.querySelector('[role=tab]:nth-child(2)').click()
       const selector = await waitFor('.pane.active select[aria-label=当前库]')
       if (selector.value !== 'mysql') throw new Error('默认库错误')

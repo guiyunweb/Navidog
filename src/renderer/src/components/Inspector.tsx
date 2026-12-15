@@ -1,5 +1,11 @@
 import { useEffect, useState } from 'react'
-import type { Connection, ObjectKind, TableDetail } from '../../../shared/api'
+import type {
+  Connection,
+  ConnectionRuntimeInfo,
+  DatabaseInfo,
+  ObjectKind,
+  TableDetail
+} from '../../../shared/api'
 import { Icon } from './Common'
 import { formatBytes } from '../utils'
 
@@ -8,21 +14,56 @@ export default function Inspector({
   database,
   kind,
   selectedName,
-  onCopy
+  onCopy,
+  onOpenConnection,
+  onCloseConnection,
+  onEditConnection
 }: {
   connection: Connection
   database: string
   kind: ObjectKind
   selectedName: string
   onCopy: (text: string) => void
+  onOpenConnection: (c: Connection) => void
+  onCloseConnection: (c: Connection) => void
+  onEditConnection: (c: Connection) => void
 }): React.JSX.Element {
   const [tab, setTab] = useState<'general' | 'ddl' | 'usage'>('general')
   const [detail, setDetail] = useState<TableDetail>()
   const [ddl, setDdl] = useState('')
+  const [connInfo, setConnInfo] = useState<ConnectionRuntimeInfo>()
+  const [dbInfo, setDbInfo] = useState<DatabaseInfo>()
   const [loading, setLoading] = useState(false)
 
+  // Fetch connection runtime info when connection is selected and connected
   useEffect(() => {
-    if (!selectedName || (!database && kind !== 'user')) return
+    if (!connection.connected) return
+    let active = true
+    window.navidog
+      .connectionInfo(connection.id)
+      .then((info) => active && setConnInfo(info))
+      .catch(() => active && setConnInfo(undefined))
+    return () => {
+      active = false
+    }
+  }, [connection.id, connection.connected])
+
+  // Fetch database charset/collation when a database is selected
+  useEffect(() => {
+    if (!connection.connected || !database) return
+    let active = true
+    window.navidog
+      .databaseInfo(connection.id, database)
+      .then((info) => active && setDbInfo(info))
+      .catch(() => active && setDbInfo(undefined))
+    return () => {
+      active = false
+    }
+  }, [connection.id, connection.connected, database])
+
+  // Fetch table/object detail when an object is selected
+  useEffect(() => {
+    if (!connection.connected || !selectedName || (!database && kind !== 'user')) return
     let active = true
     const req =
       kind === 'table'
@@ -49,11 +90,112 @@ export default function Inspector({
     return () => {
       active = false
     }
-  }, [connection.id, database, kind, selectedName])
+  }, [connection.id, connection.connected, database, kind, selectedName])
 
-  const shownDetail = selectedName && kind === 'table' ? detail : undefined
-  const shownDdl = selectedName ? ddl : ''
+  const shownConnInfo = connection.connected ? connInfo : undefined
+  const shownDbInfo = connection.connected && database ? dbInfo : undefined
+  const shownDetail = connection.connected && selectedName && kind === 'table' ? detail : undefined
+  const shownDdl = connection.connected && selectedName ? ddl : ''
 
+  // Mode 1: Connection selected (no database & no object selected) — matches Navicat screenshot 2
+  if (!database && !selectedName) {
+    return (
+      <aside className="insp">
+        <div className="insp-body">
+          <div className="insp-hero">
+            <div className={'insp-hero-ico' + (connection.connected ? ' on' : '')}>
+              <Icon name="plug" />
+            </div>
+            <div className="insp-hero-meta">
+              <div className="insp-hero-name ellipsis" title={connection.name}>
+                {connection.name}
+              </div>
+              <div className="insp-hero-type">
+                MySQL · {connection.connected ? '已打开' : '已关闭'}
+              </div>
+            </div>
+          </div>
+
+          <div className="insp-actions">
+            {connection.connected ? (
+              <button className="btn" onClick={() => onCloseConnection(connection)}>
+                关闭连接
+              </button>
+            ) : (
+              <button className="btn blue" onClick={() => onOpenConnection(connection)}>
+                打开连接
+              </button>
+            )}
+            <button className="btn" onClick={() => onEditConnection(connection)}>
+              编辑连接
+            </button>
+          </div>
+
+          <dl className="kv insp-kv">
+            {shownConnInfo?.version && (
+              <>
+                <dt>服务器版本</dt>
+                <dd>{shownConnInfo.version}</dd>
+              </>
+            )}
+            {shownConnInfo && (
+              <>
+                <dt>会话</dt>
+                <dd>{shownConnInfo.sessions}</dd>
+              </>
+            )}
+            <dt>主机</dt>
+            <dd>{connection.mysql.host}</dd>
+            <dt>端口</dt>
+            <dd>{connection.mysql.port}</dd>
+            <dt>用户名</dt>
+            <dd>{connection.mysql.user}</dd>
+            {connection.mysql.ssh?.enabled && (
+              <>
+                <dt>SSH 隧道</dt>
+                <dd>
+                  {connection.mysql.ssh.user}@{connection.mysql.ssh.host}:
+                  {connection.mysql.ssh.port}
+                </dd>
+              </>
+            )}
+          </dl>
+        </div>
+      </aside>
+    )
+  }
+
+  // Mode 2: Database selected (no specific table/object selected) — matches Navicat screenshot 1
+  if (database && !selectedName) {
+    return (
+      <aside className="insp">
+        <div className="insp-body">
+          <div className="insp-hero">
+            <div className={'insp-hero-ico db' + (connection.connected ? ' on' : '')}>
+              <Icon name="db" />
+            </div>
+            <div className="insp-hero-meta">
+              <div className="insp-hero-name ellipsis" title={database}>
+                {database}
+              </div>
+              <div className="insp-hero-type">数据库 · {connection.name}</div>
+            </div>
+          </div>
+
+          <dl className="kv insp-kv">
+            <dt>连接</dt>
+            <dd>{connection.name}</dd>
+            <dt>字符集</dt>
+            <dd>{shownDbInfo?.charset || '—'}</dd>
+            <dt>排序规则</dt>
+            <dd>{shownDbInfo?.collation || '—'}</dd>
+          </dl>
+        </div>
+      </aside>
+    )
+  }
+
+  // Mode 3: Specific table / view / object selected
   return (
     <aside className="insp">
       <div className="insp-tabs">
@@ -72,12 +214,11 @@ export default function Inspector({
 
       <div className="insp-body">
         <div className="insp-title">
-          <Icon name={selectedName ? (kind === 'table' ? 'table' : 'db') : 'db'} />
-          <span className="ellipsis">{selectedName || connection.name}</span>
+          <Icon name={kind === 'table' ? 'table' : 'db'} />
+          <span className="ellipsis">{selectedName}</span>
         </div>
         <div className="insp-sub">
-          {connection.mysql.user}@{connection.mysql.host}:{connection.mysql.port}
-          {connection.mysql.ssh?.enabled ? ` (SSH ${connection.mysql.ssh.host})` : ''}
+          {connection.name} › {database || 'mysql'}
         </div>
 
         {loading && <div style={{ color: 'var(--text3)', fontSize: 11.5 }}>加载中…</div>}

@@ -1,25 +1,29 @@
 import { useState } from 'react'
-import type { Connection, ObjectItem, ObjectKind, TableInfo } from '../../../shared/api'
+import type { Connection, ObjectItem, ObjectKind, SavedQuery, TableInfo } from '../../../shared/api'
 import { ContextMenu, Icon, Search, type MenuItem } from './Common'
 import { formatBytes } from '../utils'
 
-const KIND_LABELS: Record<ObjectKind, { label: string; icon: string }> = {
+export type BrowseKind = ObjectKind | 'savedQuery'
+
+const KIND_LABELS: Record<BrowseKind, { label: string; icon: string }> = {
   table: { label: '表', icon: 'table' },
   view: { label: '视图', icon: 'view' },
   function: { label: '函数', icon: 'fx' },
   procedure: { label: '存储过程', icon: 'fx' },
   trigger: { label: '触发器', icon: 'more' },
   event: { label: '事件', icon: 'clock' },
-  user: { label: '用户', icon: 'user' }
+  user: { label: '用户', icon: 'user' },
+  savedQuery: { label: '查询', icon: 'query' }
 }
 
 interface Props {
   connection?: Connection
   database: string
-  kind: ObjectKind
-  setKind: (kind: ObjectKind) => void
+  kind: BrowseKind
+  setKind: (kind: BrowseKind) => void
   tables: TableInfo[]
   objects: ObjectItem[]
+  savedQueries: SavedQuery[]
   selectedName: string
   select: (name: string) => void
   openTable: (name: string) => void
@@ -27,10 +31,16 @@ interface Props {
   duplicateTable: (name: string) => void
   truncateTable: (name: string) => void
   dropObject: (kind: ObjectKind, name: string) => void
+  openSavedQuery: (q: SavedQuery) => void
+  deleteSavedQuery: (q: SavedQuery) => void
+  renameSavedQuery: (q: SavedQuery) => void
   openExport: (table?: string, mode?: 'table' | 'database') => void
   openImport: (table?: string) => void
   refresh: () => void
   createConnection: () => void
+  openConnection: (c: Connection) => void
+  closeConnection: (c: Connection) => void
+  editConnection: (c: Connection) => void
   openQuery: (sql?: string) => void
   search: string
   filter: (value: string) => void
@@ -43,6 +53,7 @@ export default function Objects({
   setKind,
   tables,
   objects,
+  savedQueries,
   selectedName,
   select,
   openTable,
@@ -50,18 +61,25 @@ export default function Objects({
   duplicateTable,
   truncateTable,
   dropObject,
+  openSavedQuery,
+  deleteSavedQuery,
+  renameSavedQuery,
   openExport,
   openImport,
   refresh,
   createConnection,
+  openConnection,
+  closeConnection,
+  editConnection,
   openQuery,
   search,
   filter
 }: Props): React.JSX.Element {
   const [viewMode, setViewMode] = useState<'list' | 'detail' | 'tiles'>('detail')
-  const [ctx, setCtx] = useState<{ x: number; y: number; name: string }>()
+  const [ctx, setCtx] = useState<{ x: number; y: number; name: string; saved?: SavedQuery }>()
 
   const isTable = kind === 'table'
+  const isSavedQuery = kind === 'savedQuery'
   const queryText = search.trim().toLowerCase()
   const filteredTables = tables.filter(
     (t) => t.name.toLowerCase().includes(queryText) || t.comment.toLowerCase().includes(queryText)
@@ -69,17 +87,34 @@ export default function Objects({
   const filteredObjects = objects.filter(
     (o) => o.name.toLowerCase().includes(queryText) || o.comment.toLowerCase().includes(queryText)
   )
+  const filteredQueries = savedQueries.filter(
+    (q) => q.name.toLowerCase().includes(queryText) || q.sql.toLowerCase().includes(queryText)
+  )
   const selectedTable = filteredTables.find((t) => t.name === selectedName) ?? filteredTables[0]
   const selectedObj = filteredObjects.find((o) => o.name === selectedName) ?? filteredObjects[0]
-  const activeName = isTable ? selectedTable?.name : selectedObj?.name
+  const selectedQuery = filteredQueries.find((q) => q.name === selectedName) ?? filteredQueries[0]
+  const activeName = isTable
+    ? selectedTable?.name
+    : isSavedQuery
+      ? selectedQuery?.name
+      : selectedObj?.name
 
-  function openMenu(e: React.MouseEvent, name: string): void {
+  function openMenu(e: React.MouseEvent, name: string, saved?: SavedQuery): void {
     e.preventDefault()
     select(name)
-    setCtx({ x: e.clientX, y: e.clientY, name })
+    setCtx({ x: e.clientX, y: e.clientY, name, saved })
   }
 
-  function menuItems(name: string): MenuItem[] {
+  function menuItems(name: string, saved?: SavedQuery): MenuItem[] {
+    if (isSavedQuery && saved) {
+      return [
+        { label: '打开查询', shortcut: '↩', onClick: () => openSavedQuery(saved) },
+        { label: '新建查询', onClick: () => openQuery() },
+        { separator: true },
+        { label: '重命名…', onClick: () => renameSavedQuery(saved) },
+        { label: '删除查询', danger: true, onClick: () => deleteSavedQuery(saved) }
+      ]
+    }
     if (isTable) {
       return [
         { label: '打开表', shortcut: '↩', onClick: () => openTable(name) },
@@ -114,22 +149,23 @@ export default function Objects({
         { label: '刷新', onClick: refresh }
       ]
     }
+    const objKind = kind as ObjectKind
     return [
       {
         label: '查看定义 / 授权',
         onClick: async () => {
           if (!connection) return
-          const ddl = await window.navidog.objectDdl(connection.id, kind, name, database)
+          const ddl = await window.navidog.objectDdl(connection.id, objKind, name, database)
           openQuery(ddl)
         }
       },
-      ...(kind !== 'user'
+      ...(objKind !== 'user'
         ? [
             { separator: true } as MenuItem,
             {
-              label: `删除${KIND_LABELS[kind].label}…`,
+              label: `删除${KIND_LABELS[objKind].label}…`,
               danger: true,
-              onClick: () => dropObject(kind, name)
+              onClick: () => dropObject(objKind, name)
             }
           ]
         : []),
@@ -141,7 +177,38 @@ export default function Objects({
   return (
     <div className="pane active">
       <div className="subbar">
-        {isTable && (
+        {isSavedQuery ? (
+          <>
+            <button
+              className="sb-btn primary"
+              disabled={!selectedQuery}
+              onClick={() => selectedQuery && openSavedQuery(selectedQuery)}
+            >
+              <Icon name="open" />
+              打开查询
+            </button>
+            <button className="sb-btn" onClick={() => openQuery()}>
+              <Icon name="plus" />
+              新建查询
+            </button>
+            <button
+              className="sb-btn"
+              disabled={!selectedQuery}
+              onClick={() => selectedQuery && renameSavedQuery(selectedQuery)}
+            >
+              <Icon name="design" />
+              重命名
+            </button>
+            <button
+              className="sb-btn"
+              disabled={!selectedQuery}
+              onClick={() => selectedQuery && deleteSavedQuery(selectedQuery)}
+            >
+              <Icon name="trash" />
+              删除查询
+            </button>
+          </>
+        ) : isTable ? (
           <>
             <button
               className="sb-btn primary"
@@ -161,7 +228,7 @@ export default function Objects({
             </button>
             <button
               className="sb-btn"
-              disabled={!connection || !database}
+              disabled={!connection?.connected || !database}
               onClick={() => designTable(undefined)}
             >
               <Icon name="plus" />
@@ -177,7 +244,7 @@ export default function Objects({
             </button>
             <button
               className="sb-btn"
-              disabled={!connection || !database}
+              disabled={!connection?.connected || !database}
               onClick={() => openImport(activeName)}
             >
               <Icon name="import" />
@@ -185,24 +252,23 @@ export default function Objects({
             </button>
             <button
               className="sb-btn"
-              disabled={!connection || !database}
+              disabled={!connection?.connected || !database}
               onClick={() => openExport(activeName, activeName ? 'table' : 'database')}
             >
               <Icon name="export" />
               导出
             </button>
           </>
-        )}
-        {!isTable && (
+        ) : (
           <>
             <select
               aria-label="对象类型"
               className="dbsel"
               style={{ marginLeft: 0 }}
               value={kind}
-              onChange={(e) => setKind(e.target.value as ObjectKind)}
+              onChange={(e) => setKind(e.target.value as BrowseKind)}
             >
-              {(Object.keys(KIND_LABELS) as ObjectKind[]).map((k) => (
+              {(Object.keys(KIND_LABELS) as BrowseKind[]).map((k) => (
                 <option key={k} value={k}>
                   {KIND_LABELS[k].label}
                 </option>
@@ -220,7 +286,7 @@ export default function Objects({
             )}
             <button
               className="sb-btn"
-              disabled={!connection}
+              disabled={!connection?.connected}
               onClick={() => {
                 const templates: Record<ObjectKind, string> = {
                   table: '',
@@ -231,7 +297,7 @@ export default function Objects({
                   event: `CREATE EVENT \`new_event\`\nON SCHEDULE EVERY 1 HOUR\nDO\n  SELECT 1;`,
                   user: `CREATE USER 'app_user'@'%' IDENTIFIED BY 'strong_password';\nGRANT SELECT, INSERT, UPDATE ON \`${database || '*'}\`.* TO 'app_user'@'%';`
                 }
-                openQuery(templates[kind])
+                openQuery(templates[kind as ObjectKind])
               }}
             >
               <Icon name="plus" />
@@ -241,7 +307,7 @@ export default function Objects({
               <button
                 className="sb-btn"
                 disabled={!activeName}
-                onClick={() => activeName && dropObject(kind, activeName)}
+                onClick={() => activeName && dropObject(kind as ObjectKind, activeName)}
               >
                 <Icon name="trash" />
                 删除
@@ -249,10 +315,43 @@ export default function Objects({
             )}
           </>
         )}
-        <button className="sb-btn" disabled={!connection} onClick={refresh}>
+        <button className="sb-btn" disabled={!connection?.connected} onClick={refresh}>
           <Icon name="refresh" />
           刷新
         </button>
+
+        {connection && (
+          <>
+            <div className="tb-sep" />
+            {connection.connected ? (
+              <button
+                className="sb-btn"
+                title="关闭当前连接"
+                onClick={() => closeConnection(connection)}
+              >
+                <Icon name="stop" />
+                关闭连接
+              </button>
+            ) : (
+              <button
+                className="sb-btn primary"
+                title="打开当前连接"
+                onClick={() => openConnection(connection)}
+              >
+                <Icon name="play" />
+                打开连接
+              </button>
+            )}
+            <button
+              className="sb-btn"
+              title="编辑连接配置"
+              onClick={() => editConnection(connection)}
+            >
+              <Icon name="design" />
+              编辑连接
+            </button>
+          </>
+        )}
 
         <div className="seg">
           <button
@@ -283,7 +382,52 @@ export default function Objects({
         <Search label={`筛选${KIND_LABELS[kind].label}`} value={search} change={filter} />
       </div>
 
-      {!connection ? (
+      {isSavedQuery ? (
+        !filteredQueries.length ? (
+          <div className="empty">
+            <Icon name="query" />
+            <strong>暂无已保存的查询</strong>
+            在查询编辑器中按 {window.navidog.isMac ? '⌘S' : 'Ctrl+S'} 即可将常用 SQL 保存到此处。
+            <button className="btn blue" onClick={() => openQuery()}>
+              新建查询
+            </button>
+          </div>
+        ) : (
+          <div className="gridwrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>查询名称</th>
+                  <th>所属库</th>
+                  <th>SQL 预览</th>
+                  <th>修改日期</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredQueries.map((q) => (
+                  <tr
+                    key={q.id}
+                    className={selectedQuery?.id === q.id ? 'sel' : ''}
+                    onClick={() => select(q.name)}
+                    onDoubleClick={() => openSavedQuery(q)}
+                    onContextMenu={(e) => openMenu(e, q.name, q)}
+                  >
+                    <td>
+                      <span className="obj-ico">
+                        <Icon name="query" />
+                        {q.name}
+                      </span>
+                    </td>
+                    <td>{q.database || '通用'}</td>
+                    <td className="sqlcell">{q.sql.replace(/\s+/g, ' ').slice(0, 120)}</td>
+                    <td className="mono">{q.updatedAt}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )
+      ) : !connection ? (
         <div className="empty">
           <Icon name="db" />
           <strong>新建 MySQL 数据库连接</strong>
@@ -291,6 +435,20 @@ export default function Objects({
           <button className="btn blue" onClick={createConnection}>
             新建连接
           </button>
+        </div>
+      ) : !connection.connected ? (
+        <div className="empty">
+          <Icon name="plug" />
+          <strong>{connection.name}（未连接）</strong>
+          {connection.mysql.user}@{connection.mysql.host}:{connection.mysql.port}
+          <div className="row2">
+            <button className="btn blue" onClick={() => openConnection(connection)}>
+              打开连接
+            </button>
+            <button className="btn" onClick={() => editConnection(connection)}>
+              编辑连接
+            </button>
+          </div>
         </div>
       ) : !database && kind !== 'user' ? (
         <div className="empty">
@@ -333,14 +491,15 @@ export default function Objects({
             <table>
               <thead>
                 <tr>
-                  <th>名</th>
+                  <th>名称</th>
                   {viewMode === 'detail' && (
                     <>
+                      <th>行</th>
+                      <th>数据长度</th>
                       <th>引擎</th>
-                      <th>行数（估算）</th>
-                      <th>数据大小</th>
+                      <th>创建日期</th>
+                      <th>修改日期</th>
                       <th>排序规则</th>
-                      <th>创建时间</th>
                       <th>注释</th>
                     </>
                   )}
@@ -363,11 +522,12 @@ export default function Objects({
                     </td>
                     {viewMode === 'detail' && (
                       <>
-                        <td>{t.engine}</td>
                         <td className="num">{t.rows.toLocaleString()}</td>
                         <td className="num">{formatBytes(t.dataLength)}</td>
-                        <td className="mono">{t.collation}</td>
+                        <td>{t.engine}</td>
                         <td className="mono">{t.createTime}</td>
+                        <td className="mono">{t.updateTime}</td>
+                        <td className="mono">{t.collation}</td>
                         <td>{t.comment}</td>
                       </>
                     )}
@@ -402,11 +562,11 @@ export default function Objects({
           <table>
             <thead>
               <tr>
-                <th>名</th>
+                <th>名称</th>
                 {viewMode === 'detail' && (
                   <>
                     <th>详情</th>
-                    <th>创建时间</th>
+                    <th>创建日期</th>
                     <th>说明</th>
                   </>
                 )}
@@ -445,7 +605,7 @@ export default function Objects({
         <ContextMenu
           x={ctx.x}
           y={ctx.y}
-          items={menuItems(ctx.name)}
+          items={menuItems(ctx.name, ctx.saved)}
           close={() => setCtx(undefined)}
         />
       )}

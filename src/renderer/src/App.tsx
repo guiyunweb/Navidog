@@ -11,16 +11,16 @@ import type {
   TableSort
 } from '../../shared/api'
 import { ContextMenu, Icon, Search, type MenuItem } from './components/Common'
-import { COLOR_HEX } from './utils'
 import Connect from './components/Connect'
 import DataGrid from './components/DataGrid'
 import History from './components/History'
 import Inspector from './components/Inspector'
-import Objects from './components/Objects'
+import Objects, { type BrowseKind } from './components/Objects'
 import Query from './components/Query'
 import TableDesigner from './components/TableDesigner'
 import { AutoRunPane, BackupPane, ChartPane, ErModelPane } from './components/Tools'
 import { ExportModal, ImportModal } from './components/TransferModals'
+import { COLOR_HEX } from './utils'
 
 type ThemeMode = 'auto' | 'light' | 'dark'
 
@@ -35,6 +35,7 @@ type WorkspaceTab =
       initialSql?: string
       savedQueryId?: number
       savedName?: string
+      dirty?: boolean
     }
   | {
       id: string
@@ -109,7 +110,7 @@ export default function App(): React.JSX.Element {
   const [browse, setBrowse] = useState<string>()
   const database = browse ?? currentDb ?? ''
 
-  const [objectKind, setObjectKind] = useState<ObjectKind>('table')
+  const [objectKind, setObjectKind] = useState<BrowseKind>('table')
   const [tables, setTables] = useState<TableInfo[]>([])
   const [objects, setObjects] = useState<ObjectItem[]>([])
   const [selectedName, setSelectedName] = useState('')
@@ -117,7 +118,7 @@ export default function App(): React.JSX.Element {
   const [savedQueries, setSavedQueries] = useState<SavedQuery[]>([])
 
   const [expanded, setExpanded] = useState(true)
-  const [savedOpen, setSavedOpen] = useState(false)
+  const [expandedCategory, setExpandedCategory] = useState<'table' | 'savedQuery' | ''>('table')
   const [search, setSearch] = useState('')
   const [treeFilter, setTreeFilter] = useState('')
   const [error, setError] = useState('')
@@ -158,8 +159,8 @@ export default function App(): React.JSX.Element {
       .then((items) => {
         if (!active) return
         setConnections(items)
-        const first = items.find((c) => !c.needsPassword)
-        setConnection(first)
+        // Select the first connection without auto-connecting so user sees closed/open state cleanly
+        if (items[0]) setConnection(items[0])
       })
       .catch((e) => setError(String(e)))
     loadSavedQueries()
@@ -169,7 +170,7 @@ export default function App(): React.JSX.Element {
   }, [loadSavedQueries])
 
   useEffect(() => {
-    if (!connection) return
+    if (!connection?.connected) return
     let active = true
     api
       .currentDatabase(connection.id)
@@ -185,7 +186,7 @@ export default function App(): React.JSX.Element {
   }, [connection, revision])
 
   useEffect(() => {
-    if (!connection) return
+    if (!connection?.connected) return
     if (!database && objectKind !== 'user') return
     let active = true
     if (database) {
@@ -208,7 +209,7 @@ export default function App(): React.JSX.Element {
         .then((s) => active && setSchema(s))
         .catch(() => active && setSchema({}))
     }
-    if (objectKind !== 'table') {
+    if (objectKind !== 'table' && objectKind !== 'savedQuery') {
       api
         .listObjects(connection.id, objectKind, database)
         .then((items) => active && setObjects(items))
@@ -224,9 +225,75 @@ export default function App(): React.JSX.Element {
     }
   }, [connection, database, objectKind, revision])
 
-  function switchTo(c: Connection): void {
+  const scopedSavedQueries = useMemo(() => {
+    return savedQueries.filter((q) => {
+      if (connection && q.connectionId !== null && q.connectionId !== connection.id) return false
+      if (database && q.database && q.database !== database) return false
+      return true
+    })
+  }, [savedQueries, connection, database])
+
+  async function openConnection(c: Connection): Promise<void> {
     if (c.needsPassword || c.needsSshSecret) {
       setConnectModal({ open: true, locked: c })
+      return
+    }
+    setError('')
+    try {
+      await api.openConnection(c.id)
+      const opened: Connection = { ...c, connected: true, needsPassword: false }
+      setConnections((prev) => prev.map((item) => (item.id === c.id ? opened : item)))
+      setConnection(opened)
+      setBrowse(undefined)
+      setCurrentDb(undefined)
+      setTables([])
+      setObjects([])
+      setSelectedName('')
+      setExpanded(true)
+      refresh((n) => n + 1)
+      notify(`已打开连接「${c.name}」`)
+    } catch (e) {
+      setError(String(e))
+    }
+  }
+
+  async function closeConnection(c: Connection): Promise<void> {
+    await api.disconnect(c.id)
+    const closed: Connection = { ...c, connected: false }
+    setConnections((prev) => prev.map((item) => (item.id === c.id ? closed : item)))
+    if (connection?.id === c.id) {
+      setConnection(closed)
+      setExpanded(false)
+      setDatabases([])
+      setCurrentDb(undefined)
+      setBrowse(undefined)
+      setTables([])
+      setObjects([])
+      setSchema({})
+      setSelectedName('')
+    }
+    notify(`已关闭连接「${c.name}」`)
+  }
+
+  function selectConnection(c: Connection): void {
+    setError('')
+    setSelectedName('')
+    setBrowse('')
+    if (connection?.id !== c.id) {
+      setTables([])
+      setObjects([])
+      setDatabases([])
+      setCurrentDb(undefined)
+      setConnection(c)
+      setExpanded(Boolean(c.connected))
+    } else if (c.connected) {
+      setExpanded((v) => !v)
+    }
+  }
+
+  function switchTo(c: Connection): void {
+    if (!c.connected) {
+      void openConnection(c)
       return
     }
     setError('')
@@ -261,7 +328,13 @@ export default function App(): React.JSX.Element {
     savedQueryId?: number
     savedName?: string
   }): void {
-    // Reuse initial empty query tab if requested from toolbar with no sql and currently empty? Better: create new tab!
+    if (opts?.savedQueryId) {
+      const existing = tabs.find((t) => t.kind === 'query' && t.savedQueryId === opts.savedQueryId)
+      if (existing) {
+        setActiveTabId(existing.id)
+        return
+      }
+    }
     const seq = nextTabSeq.current++
     const id = `query-${seq}`
     const title = opts?.title ?? (opts?.savedName ? opts.savedName : `查询 ${seq}`)
@@ -281,7 +354,7 @@ export default function App(): React.JSX.Element {
   }
 
   function openTableTab(tableName: string, db = database): void {
-    if (!connection || !db) return
+    if (!connection?.connected || !db) return
     setSelectedName(tableName)
     const id = `data:${connection.id}:${db}:${tableName}`
     setTabs((prev) =>
@@ -304,7 +377,7 @@ export default function App(): React.JSX.Element {
   }
 
   function openDesignTab(tableName?: string, db = database): void {
-    if (!connection || !db) return
+    if (!connection?.connected || !db) return
     const id = tableName
       ? `design:${connection.id}:${db}:${tableName}`
       : `design:new:${nextTabSeq.current++}`
@@ -341,7 +414,7 @@ export default function App(): React.JSX.Element {
   }
 
   async function duplicateTable(name: string): Promise<void> {
-    if (!connection || !database) return
+    if (!connection?.connected || !database) return
     const copyName = window.prompt('输入复制后的新表名：', `${name}_copy`)
     if (!copyName?.trim()) return
     try {
@@ -358,7 +431,7 @@ export default function App(): React.JSX.Element {
   }
 
   async function truncateTable(name: string): Promise<void> {
-    if (!connection || !database) return
+    if (!connection?.connected || !database) return
     if (!window.confirm(`确定清空表 ${database}.${name} 的所有数据？此操作不可撤销。`)) return
     try {
       await api.execDdl(
@@ -374,7 +447,7 @@ export default function App(): React.JSX.Element {
   }
 
   async function dropObject(kind: ObjectKind, name: string): Promise<void> {
-    if (!connection || (!database && kind !== 'user')) return
+    if (!connection?.connected || (!database && kind !== 'user')) return
     if (!window.confirm(`确定永久删除 ${kind}「${name}」？此操作不可撤销。`)) return
     const sqlMap: Record<ObjectKind, string> = {
       table: `DROP TABLE ${identifier(database)}.${identifier(name)}`,
@@ -397,6 +470,28 @@ export default function App(): React.JSX.Element {
     }
   }
 
+  async function handleRenameSavedQuery(q: SavedQuery): Promise<void> {
+    const nextName = window.prompt('重命名查询：', q.name)
+    if (!nextName?.trim() || nextName.trim() === q.name) return
+    await api.saveQuery({ ...q, name: nextName.trim() })
+    setTabs((prev) =>
+      prev.map((t) =>
+        t.kind === 'query' && t.savedQueryId === q.id
+          ? { ...t, title: nextName.trim(), savedName: nextName.trim() }
+          : t
+      )
+    )
+    loadSavedQueries()
+    notify(`已重命名为「${nextName.trim()}」`)
+  }
+
+  async function handleDeleteSavedQuery(q: SavedQuery): Promise<void> {
+    if (!window.confirm(`确定删除已保存查询「${q.name}」？`)) return
+    await api.deleteSavedQuery(q.id)
+    loadSavedQueries()
+    notify(`已删除查询「${q.name}」`)
+  }
+
   async function handleDeleteConnection(c: Connection): Promise<void> {
     if (!window.confirm(`确定删除连接「${c.name}」？`)) return
     await api.deleteConnection(c.id)
@@ -405,25 +500,12 @@ export default function App(): React.JSX.Element {
       setConnection(undefined)
       setDatabases([])
       setCurrentDb(undefined)
+      setBrowse(undefined)
       setTables([])
       setObjects([])
       setSchema({})
     }
     notify(`已删除连接「${c.name}」`)
-  }
-
-  async function handleDisconnect(c: Connection): Promise<void> {
-    await api.disconnect(c.id)
-    if (connection?.id === c.id) {
-      setExpanded(false)
-      setConnection(undefined)
-      setDatabases([])
-      setCurrentDb(undefined)
-      setTables([])
-      setObjects([])
-      setSchema({})
-    }
-    notify(`已断开连接「${c.name}」`)
   }
 
   function completed(id: number, sql: string): void {
@@ -498,7 +580,8 @@ export default function App(): React.JSX.Element {
             ['view', 'view', '视图'],
             ['function', 'fx', '函数'],
             ['user', 'user', '用户'],
-            ['trigger', 'more', '其他']
+            ['trigger', 'more', '其它'],
+            ['savedQuery', 'save', '查询']
           ] as const
         ).map(([k, icon, label]) => (
           <button
@@ -589,26 +672,45 @@ export default function App(): React.JSX.Element {
       <main className="main">
         {side && (
           <aside className="side">
-            <div className="side-h">MySQL 连接</div>
+            <div className="side-head-row">
+              <div className="side-h">我的连接</div>
+              <button
+                className="icon-btn"
+                title="新建连接"
+                aria-label="新建连接"
+                onClick={() => setConnectModal({ open: true })}
+              >
+                <Icon name="plus" />
+              </button>
+            </div>
             <div className="tree">
               {groupedConnections.map(([groupName, groupConns]) => (
                 <div key={groupName || '__root'}>
                   {groupName && <div className="side-group">{groupName}</div>}
                   {groupConns.map((c) => {
                     const current = c.id === connection?.id
-                    const isOpen = current && expanded
+                    const isOpen = current && !!c.connected && expanded
                     if (!visible(c.name) && !isOpen) return null
                     const colorHex = c.mysql.color ? COLOR_HEX[c.mysql.color] : ''
                     return (
                       <div key={c.id}>
-                        <button
-                          className={`node ${isOpen ? 'open' : ''} ${current && activeTabId === 'objects' && !selectedName ? 'sel' : ''}`}
-                          title={`${c.mysql.user}@${c.mysql.host}:${c.mysql.port}${c.mysql.ssh?.enabled ? ` (SSH ${c.mysql.ssh.host})` : ''}`}
+                        <div
+                          role="button"
+                          tabIndex={0}
+                          className={`node ${isOpen ? 'open' : ''} ${current && !database && !selectedName ? 'sel' : ''}`}
+                          title={`${c.mysql.user}@${c.mysql.host}:${c.mysql.port}${c.connected ? '（已连接）' : '（未连接，双击打开）'}`}
                           aria-expanded={isOpen}
                           style={colorHex ? { borderLeft: `3px solid ${colorHex}` } : undefined}
-                          onClick={() => {
-                            if (isOpen) setExpanded(false)
-                            else switchTo(c)
+                          onClick={() => selectConnection(c)}
+                          onDoubleClick={() => {
+                            if (c.connected) setExpanded(true)
+                            else void openConnection(c)
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              if (c.connected) selectConnection(c)
+                              else void openConnection(c)
+                            }
                           }}
                           onContextMenu={(e) => {
                             e.preventDefault()
@@ -616,7 +718,20 @@ export default function App(): React.JSX.Element {
                               x: e.clientX,
                               y: e.clientY,
                               items: [
-                                { label: '连接 / 刷新', onClick: () => switchTo(c) },
+                                c.connected
+                                  ? {
+                                      label: '关闭连接',
+                                      onClick: () => void closeConnection(c)
+                                    }
+                                  : {
+                                      label: '打开连接',
+                                      onClick: () => void openConnection(c)
+                                    },
+                                {
+                                  label: '编辑连接…',
+                                  onClick: () => setConnectModal({ open: true, editing: c })
+                                },
+                                { separator: true },
                                 {
                                   label: '新建查询',
                                   onClick: () => {
@@ -624,39 +739,85 @@ export default function App(): React.JSX.Element {
                                     openNewQueryTab()
                                   }
                                 },
-                                { separator: true },
                                 {
-                                  label: '编辑连接…',
-                                  onClick: () => setConnectModal({ open: true, editing: c })
+                                  label: '刷新',
+                                  disabled: !c.connected,
+                                  onClick: () => switchTo(c)
                                 },
-                                { label: '断开连接', onClick: () => handleDisconnect(c) },
                                 { separator: true },
                                 {
                                   label: '删除连接',
                                   danger: true,
-                                  onClick: () => handleDeleteConnection(c)
+                                  onClick: () => void handleDeleteConnection(c)
                                 }
                               ]
                             })
                           }}
                         >
-                          <Icon name="chev" className="chev" />
-                          <span className="badge my">My</span>
+                          <span
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              if (!c.connected) void openConnection(c)
+                              else if (current) setExpanded((v) => !v)
+                              else switchTo(c)
+                            }}
+                          >
+                            <Icon name="chev" className="chev" />
+                          </span>
+                          <span className={'badge my ' + (c.connected ? 'on' : 'off')}>My</span>
                           <span className="ellipsis">{c.name}</span>
                           {colorHex && (
                             <span className="conn-color" style={{ background: colorHex }} />
                           )}
-                          {current && !error && <span className="dot" />}
-                        </button>
+                          {c.connected && !error && <span className="dot" />}
+                          <span className="node-actions" onClick={(e) => e.stopPropagation()}>
+                            {c.connected ? (
+                              <button
+                                className="node-act"
+                                title="关闭连接"
+                                aria-label="关闭连接"
+                                onClick={() => void closeConnection(c)}
+                              >
+                                <Icon name="stop" />
+                              </button>
+                            ) : (
+                              <button
+                                className="node-act"
+                                title="打开连接"
+                                aria-label="打开连接"
+                                onClick={() => void openConnection(c)}
+                              >
+                                <Icon name="play" />
+                              </button>
+                            )}
+                            <button
+                              className="node-act"
+                              title="编辑连接"
+                              aria-label="编辑连接"
+                              onClick={() => setConnectModal({ open: true, editing: c })}
+                            >
+                              <Icon name="design" />
+                            </button>
+                          </span>
+                        </div>
 
                         {isOpen &&
                           databases.map((db) => {
                             const openDb = database === db
                             if (!visible(db) && !visible(c.name) && !openDb) return null
+                            const dbQueries = savedQueries.filter(
+                              (q) =>
+                                (q.connectionId === null || q.connectionId === c.id) &&
+                                (!q.database || q.database === db)
+                            )
                             return (
                               <div key={db}>
                                 <button
-                                  className={'node database' + (openDb ? ' open' : '')}
+                                  className={
+                                    'node database' +
+                                    (openDb ? ' open' : '') +
+                                    (openDb && !selectedName ? ' sel' : '')
+                                  }
                                   aria-expanded={openDb}
                                   onClick={() => {
                                     setActiveTabId('objects')
@@ -707,79 +868,214 @@ export default function App(): React.JSX.Element {
                                   }}
                                 >
                                   <Icon name="chev" className="chev" />
-                                  <Icon name="db" className="ico" />
+                                  <Icon name="db" className={'ico' + (openDb ? ' db-open' : '')} />
                                   <span className="ellipsis">{db}</span>
                                 </button>
-                                {openDb &&
-                                  tables
-                                    .filter(
-                                      (t) => visible(t.name) || visible(c.name) || visible(db)
-                                    )
-                                    .map((t) => (
+
+                                {openDb && (
+                                  <>
+                                    {/* 表 */}
+                                    <button
+                                      className={
+                                        'node category' +
+                                        (expandedCategory === 'table' ? ' open' : '')
+                                      }
+                                      onClick={() => {
+                                        setObjectKind('table')
+                                        setActiveTabId('objects')
+                                        setExpandedCategory((prev) =>
+                                          prev === 'table' ? '' : 'table'
+                                        )
+                                      }}
+                                    >
+                                      <Icon name="chev" className="chev" />
+                                      <Icon name="table" className="ico" />
+                                      <span>表</span>
+                                      <span className="cnt">{tables.length}</span>
+                                    </button>
+                                    {expandedCategory === 'table' &&
+                                      tables
+                                        .filter(
+                                          (t) => visible(t.name) || visible(c.name) || visible(db)
+                                        )
+                                        .map((t) => (
+                                          <button
+                                            key={t.name}
+                                            className={
+                                              'node child' +
+                                              (activeTab.kind === 'data' &&
+                                              activeTab.table === t.name &&
+                                              activeTab.database === db
+                                                ? ' sel'
+                                                : '')
+                                            }
+                                            onClick={() => openTableTab(t.name, db)}
+                                            onContextMenu={(e) => {
+                                              e.preventDefault()
+                                              setSelectedName(t.name)
+                                              setTreeMenu({
+                                                x: e.clientX,
+                                                y: e.clientY,
+                                                items: [
+                                                  {
+                                                    label: '打开表',
+                                                    onClick: () => openTableTab(t.name, db)
+                                                  },
+                                                  {
+                                                    label: '设计表',
+                                                    onClick: () => openDesignTab(t.name, db)
+                                                  },
+                                                  {
+                                                    label: '复制表结构',
+                                                    onClick: () => duplicateTable(t.name)
+                                                  },
+                                                  { separator: true },
+                                                  {
+                                                    label: '导出表…',
+                                                    onClick: () =>
+                                                      setExportModal({
+                                                        mode: 'table',
+                                                        database: db,
+                                                        table: t.name
+                                                      })
+                                                  },
+                                                  {
+                                                    label: '导入到表…',
+                                                    onClick: () =>
+                                                      setImportModal({
+                                                        database: db,
+                                                        table: t.name
+                                                      })
+                                                  },
+                                                  { separator: true },
+                                                  {
+                                                    label: '清空表',
+                                                    danger: true,
+                                                    onClick: () => truncateTable(t.name)
+                                                  },
+                                                  {
+                                                    label: '删除表…',
+                                                    danger: true,
+                                                    onClick: () => dropObject('table', t.name)
+                                                  }
+                                                ]
+                                              })
+                                            }}
+                                          >
+                                            <Icon className="ico" name="table" />
+                                            <span className="ellipsis">{t.name}</span>
+                                          </button>
+                                        ))}
+
+                                    {/* 视图 / 函数 / 事件 */}
+                                    {(
+                                      [
+                                        ['view', 'view', '视图'],
+                                        ['function', 'fx', '函数'],
+                                        ['event', 'clock', '事件']
+                                      ] as const
+                                    ).map(([k, icon, label]) => (
                                       <button
-                                        key={t.name}
-                                        className={
-                                          'node child' +
-                                          (activeTab.kind === 'data' &&
-                                          activeTab.table === t.name &&
-                                          activeTab.database === db
-                                            ? ' sel'
-                                            : '')
-                                        }
-                                        onClick={() => openTableTab(t.name, db)}
-                                        onContextMenu={(e) => {
-                                          e.preventDefault()
-                                          setSelectedName(t.name)
-                                          setTreeMenu({
-                                            x: e.clientX,
-                                            y: e.clientY,
-                                            items: [
-                                              {
-                                                label: '打开表',
-                                                onClick: () => openTableTab(t.name, db)
-                                              },
-                                              {
-                                                label: '设计表',
-                                                onClick: () => openDesignTab(t.name, db)
-                                              },
-                                              {
-                                                label: '复制表结构',
-                                                onClick: () => duplicateTable(t.name)
-                                              },
-                                              { separator: true },
-                                              {
-                                                label: '导出表…',
-                                                onClick: () =>
-                                                  setExportModal({
-                                                    mode: 'table',
-                                                    database: db,
-                                                    table: t.name
-                                                  })
-                                              },
-                                              {
-                                                label: '导入到表…',
-                                                onClick: () =>
-                                                  setImportModal({ database: db, table: t.name })
-                                              },
-                                              { separator: true },
-                                              {
-                                                label: '清空表',
-                                                danger: true,
-                                                onClick: () => truncateTable(t.name)
-                                              },
-                                              {
-                                                label: '删除表…',
-                                                danger: true,
-                                                onClick: () => dropObject('table', t.name)
-                                              }
-                                            ]
-                                          })
+                                        key={k}
+                                        className="node category"
+                                        onClick={() => {
+                                          setObjectKind(k)
+                                          setSelectedName('')
+                                          setActiveTabId('objects')
                                         }}
                                       >
-                                        <Icon className="ico" name="table" />
-                                        <span className="ellipsis">{t.name}</span>
+                                        <span style={{ width: 12, flex: 'none' }} />
+                                        <Icon name={icon} className="ico" />
+                                        <span>{label}</span>
                                       </button>
                                     ))}
+
+                                    {/* 查询（当前库保存的 SQL） */}
+                                    <button
+                                      className={
+                                        'node category' +
+                                        (expandedCategory === 'savedQuery' ? ' open' : '')
+                                      }
+                                      onClick={() => {
+                                        setObjectKind('savedQuery')
+                                        setSelectedName('')
+                                        setActiveTabId('objects')
+                                        setExpandedCategory((prev) =>
+                                          prev === 'savedQuery' ? '' : 'savedQuery'
+                                        )
+                                      }}
+                                    >
+                                      <Icon name="chev" className="chev" />
+                                      <Icon name="query" className="ico" />
+                                      <span>查询</span>
+                                      {dbQueries.length > 0 && (
+                                        <span className="cnt">{dbQueries.length}</span>
+                                      )}
+                                    </button>
+                                    {expandedCategory === 'savedQuery' &&
+                                      dbQueries.map((sq) => (
+                                        <button
+                                          key={sq.id}
+                                          className="node category-item"
+                                          title={sq.sql}
+                                          onClick={() =>
+                                            openNewQueryTab({
+                                              sql: sq.sql,
+                                              savedQueryId: sq.id,
+                                              savedName: sq.name
+                                            })
+                                          }
+                                          onContextMenu={(e) => {
+                                            e.preventDefault()
+                                            setTreeMenu({
+                                              x: e.clientX,
+                                              y: e.clientY,
+                                              items: [
+                                                {
+                                                  label: '打开查询',
+                                                  onClick: () =>
+                                                    openNewQueryTab({
+                                                      sql: sq.sql,
+                                                      savedQueryId: sq.id,
+                                                      savedName: sq.name
+                                                    })
+                                                },
+                                                {
+                                                  label: '重命名…',
+                                                  onClick: () => void handleRenameSavedQuery(sq)
+                                                },
+                                                {
+                                                  label: '删除查询',
+                                                  danger: true,
+                                                  onClick: () => void handleDeleteSavedQuery(sq)
+                                                }
+                                              ]
+                                            })
+                                          }}
+                                        >
+                                          <Icon name="query" className="ico" />
+                                          <span className="ellipsis">{sq.name}</span>
+                                        </button>
+                                      ))}
+
+                                    {/* 备份 */}
+                                    <button
+                                      className="node category"
+                                      onClick={() =>
+                                        ensureSingletonTab({
+                                          id: 'backup',
+                                          kind: 'backup',
+                                          title: '备份',
+                                          icon: 'backup'
+                                        })
+                                      }
+                                    >
+                                      <span style={{ width: 12, flex: 'none' }} />
+                                      <Icon name="backup" className="ico" />
+                                      <span>备份</span>
+                                    </button>
+                                  </>
+                                )}
                               </div>
                             )
                           })}
@@ -788,74 +1084,8 @@ export default function App(): React.JSX.Element {
                   })}
                 </div>
               ))}
-
-              {savedQueries.length > 0 && (
-                <div style={{ marginTop: 10 }}>
-                  <button
-                    className={'node' + (savedOpen ? ' open' : '')}
-                    onClick={() => setSavedOpen((v) => !v)}
-                  >
-                    <Icon name="chev" className="chev" />
-                    <Icon name="query" className="ico" />
-                    <span className="ellipsis">已保存查询 ({savedQueries.length})</span>
-                  </button>
-                  {savedOpen &&
-                    savedQueries.map((sq) => (
-                      <button
-                        key={sq.id}
-                        className="node database"
-                        title={sq.sql}
-                        onClick={() =>
-                          openNewQueryTab({
-                            sql: sq.sql,
-                            savedQueryId: sq.id,
-                            savedName: sq.name
-                          })
-                        }
-                        onContextMenu={(e) => {
-                          e.preventDefault()
-                          setTreeMenu({
-                            x: e.clientX,
-                            y: e.clientY,
-                            items: [
-                              {
-                                label: '打开查询',
-                                onClick: () =>
-                                  openNewQueryTab({
-                                    sql: sq.sql,
-                                    savedQueryId: sq.id,
-                                    savedName: sq.name
-                                  })
-                              },
-                              {
-                                label: '删除',
-                                danger: true,
-                                onClick: async () => {
-                                  await api.deleteSavedQuery(sq.id)
-                                  loadSavedQueries()
-                                }
-                              }
-                            ]
-                          })
-                        }}
-                      >
-                        <Icon name="query" className="ico" />
-                        <span className="ellipsis">{sq.name}</span>
-                      </button>
-                    ))}
-                </div>
-              )}
-
-              <button
-                className="sb-btn"
-                style={{ marginTop: 8 }}
-                onClick={() => setConnectModal({ open: true })}
-              >
-                <Icon name="plus" />
-                新建连接
-              </button>
             </div>
-            <Search style="filter" label="筛选" value={treeFilter} change={setTreeFilter} />
+            <Search style="filter" label="搜索" value={treeFilter} change={setTreeFilter} />
           </aside>
         )}
 
@@ -874,7 +1104,10 @@ export default function App(): React.JSX.Element {
                 }}
               >
                 <Icon name={t.icon} />
-                <span className="ellipsis">{t.title}</span>
+                <span className="ellipsis">
+                  {t.title}
+                  {t.kind === 'query' && t.dirty ? ' *' : ''}
+                </span>
                 {t.id !== 'objects' && t.id !== 'history' && (
                   <button
                     className="x"
@@ -906,6 +1139,7 @@ export default function App(): React.JSX.Element {
               setKind={setObjectKind}
               tables={tables}
               objects={objects}
+              savedQueries={scopedSavedQueries}
               selectedName={selectedName}
               select={setSelectedName}
               openTable={(name) => openTableTab(name)}
@@ -913,6 +1147,11 @@ export default function App(): React.JSX.Element {
               duplicateTable={duplicateTable}
               truncateTable={truncateTable}
               dropObject={dropObject}
+              openSavedQuery={(q) =>
+                openNewQueryTab({ sql: q.sql, savedQueryId: q.id, savedName: q.name })
+              }
+              deleteSavedQuery={(q) => void handleDeleteSavedQuery(q)}
+              renameSavedQuery={(q) => void handleRenameSavedQuery(q)}
               openExport={(tbl, mode) =>
                 setExportModal({
                   mode: mode ?? (tbl ? 'table' : 'database'),
@@ -923,13 +1162,15 @@ export default function App(): React.JSX.Element {
               openImport={(tbl) => setImportModal({ database, table: tbl })}
               refresh={() => refresh((n) => n + 1)}
               createConnection={() => setConnectModal({ open: true })}
+              openConnection={(c) => void openConnection(c)}
+              closeConnection={(c) => void closeConnection(c)}
+              editConnection={(c) => setConnectModal({ open: true, editing: c })}
               openQuery={(sql) => openNewQueryTab(sql ? { sql } : undefined)}
               search={search}
               filter={setSearch}
             />
           )}
 
-          {/* Keep all query tabs mounted so editor text and results persist across tab switches */}
           {tabs
             .filter((t): t is Extract<WorkspaceTab, { kind: 'query' }> => t.kind === 'query')
             .map((qt) => (
@@ -946,7 +1187,29 @@ export default function App(): React.JSX.Element {
                 schema={schema}
                 switchTo={switchTo}
                 completed={completed}
-                onSavedQueriesChange={loadSavedQueries}
+                onSaved={(saved) => {
+                  setTabs((prev) =>
+                    prev.map((tab) =>
+                      tab.kind === 'query' && tab.id === qt.id
+                        ? {
+                            ...tab,
+                            title: saved.name,
+                            savedQueryId: saved.id,
+                            savedName: saved.name,
+                            dirty: false
+                          }
+                        : tab
+                    )
+                  )
+                  loadSavedQueries()
+                }}
+                onDirtyChange={(dirty) => {
+                  setTabs((prev) =>
+                    prev.map((tab) =>
+                      tab.kind === 'query' && tab.id === qt.id ? { ...tab, dirty } : tab
+                    )
+                  )
+                }}
                 onExportResult={(columns, rows) =>
                   setExportModal({ mode: 'result', columns, rows })
                 }
@@ -1028,17 +1291,25 @@ export default function App(): React.JSX.Element {
             <span className="ellipsis">
               {connection
                 ? connection.name +
-                  ' › ' +
-                  ((activeTab.kind === 'query' ? currentDb : database) || '未选库') +
-                  ' › ' +
-                  activeTab.title
+                  (connection.connected
+                    ? ' › ' +
+                      ((activeTab.kind === 'query' ? currentDb : database) || '未选库') +
+                      ' › ' +
+                      activeTab.title
+                    : ' · 未连接')
                 : '未连接'}
             </span>
             <button className="link" title="打开历史日志" onClick={() => setActiveTabId('history')}>
               {last}
             </button>
             <div className="r">
-              <span>{tables.length} 张表</span>
+              <span>
+                {connection?.connected
+                  ? database
+                    ? `${tables.length} 个表`
+                    : `${databases.length} 个数据库`
+                  : '未打开'}
+              </span>
               <span>UTF-8</span>
               <span>MySQL</span>
             </div>
@@ -1049,9 +1320,18 @@ export default function App(): React.JSX.Element {
           <Inspector
             connection={connection}
             database={activeTab.kind === 'data' ? activeTab.database : database}
-            kind={activeTab.kind === 'data' ? 'table' : objectKind}
+            kind={
+              activeTab.kind === 'data'
+                ? 'table'
+                : objectKind === 'savedQuery'
+                  ? 'table'
+                  : objectKind
+            }
             selectedName={activeTab.kind === 'data' ? activeTab.table : selectedName}
             onCopy={copyText}
+            onOpenConnection={(c) => void openConnection(c)}
+            onCloseConnection={(c) => void closeConnection(c)}
+            onEditConnection={(c) => setConnectModal({ open: true, editing: c })}
           />
         )}
       </main>
@@ -1069,7 +1349,13 @@ export default function App(): React.JSX.Element {
                 : [...prev, c]
             )
             setConnectModal({ open: false })
-            switchTo(c)
+            setConnection(c)
+            if (c.connected) {
+              setBrowse(undefined)
+              setCurrentDb(undefined)
+              setExpanded(true)
+              refresh((n) => n + 1)
+            }
             setActiveTabId('objects')
             notify(connectModal.editing ? `已更新连接「${c.name}」` : `已连接「${c.name}」`)
           }}

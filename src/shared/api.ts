@@ -29,6 +29,19 @@ export interface Connection {
   mysql: MysqlOptions
   needsPassword: boolean
   needsSshSecret?: boolean
+  connected?: boolean
+}
+
+export interface ConnectionRuntimeInfo {
+  connected: boolean
+  version: string
+  sessions: number
+}
+
+export interface DatabaseInfo {
+  name: string
+  charset: string
+  collation: string
 }
 
 export interface TestConnectionResult {
@@ -344,6 +357,9 @@ export interface NavidogApi {
     sshSecret?: string
   ): Promise<Connection>
   deleteConnection(id: number): Promise<void>
+  openConnection(id: number): Promise<ConnectionRuntimeInfo>
+  connectionInfo(id: number): Promise<ConnectionRuntimeInfo>
+  databaseInfo(id: number, database: string): Promise<DatabaseInfo>
   disconnect(id: number): Promise<void>
   unlock(id: number, password: string, sshSecret?: string): Promise<Connection>
   currentDatabase(id: number): Promise<string>
@@ -409,7 +425,8 @@ export type Request =
       password?: string
       sshSecret?: string
     }
-  | { action: 'deleteConnection' | 'disconnect'; id: number }
+  | { action: 'deleteConnection' | 'disconnect' | 'openConnection' | 'connectionInfo'; id: number }
+  | { action: 'databaseInfo'; id: number; database: string }
   | { action: 'unlock'; id: number; password: string; sshSecret?: string }
   | { action: 'listDatabases' | 'currentDatabase' | 'cancel'; id: number }
   | { action: 'listTables' | 'schemaSummary'; id: number; database?: string }

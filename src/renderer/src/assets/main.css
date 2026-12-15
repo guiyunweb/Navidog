@@ -1672,3 +1672,111 @@ tr.delrow td {
   background: var(--accent-soft);
   color: var(--accent);
 }
+
+/* ---- Navicat-aligned Inspector Hero & Tree States ---- */
+.insp-hero {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.insp-hero-ico {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  background: var(--hover);
+  color: var(--text3);
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.insp-hero-ico.on {
+  background: rgba(52, 199, 89, 0.16);
+  color: #22a745;
+}
+.insp-hero-ico svg {
+  width: 24px;
+  height: 24px;
+}
+.insp-hero-meta {
+  min-width: 0;
+  flex: 1;
+}
+.insp-hero-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+.insp-hero-type {
+  font-size: 11.5px;
+  color: var(--text3);
+  margin-top: 2px;
+}
+.insp-actions {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+.insp-actions .btn {
+  flex: 1;
+  height: 26px;
+}
+.insp-kv {
+  grid-template-columns: 78px 1fr;
+  row-gap: 9px;
+}
+.node .node-actions {
+  margin-left: auto;
+  display: none;
+  align-items: center;
+  gap: 2px;
+}
+.node:hover .node-actions {
+  display: flex;
+}
+.node:hover .dot {
+  display: none;
+}
+.node-act {
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  display: grid;
+  place-items: center;
+  color: var(--text2);
+}
+.node-act:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.node.sel .node-act {
+  color: rgba(255, 255, 255, 0.9);
+}
+.node-act svg {
+  width: 12px;
+  height: 12px;
+}
+.badge.my.off {
+  background: #8e8e93;
+}
+.badge.my.on {
+  background: #28a745;
+}
+.node.database .ico.db-open {
+  color: #28a745;
+}
+.node.category {
+  padding-left: 38px;
+}
+.node.category-item {
+  padding-left: 56px;
+}
+.side-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px 4px 14px;
+}
+.side-head-row .side-h {
+  padding: 0;
+}

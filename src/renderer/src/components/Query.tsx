@@ -8,6 +8,7 @@ import type {
   Cell,
   Connection,
   QueryResult,
+  SavedQuery,
   SchemaSummary,
   StatementResult
 } from '../../../shared/api'
@@ -25,7 +26,8 @@ interface Props {
   schema: SchemaSummary
   switchTo: (connection: Connection) => void
   completed: (id: number, sql: string) => void
-  onSavedQueriesChange: () => void
+  onSaved: (saved: SavedQuery) => void
+  onDirtyChange?: (dirty: boolean) => void
   onExportResult: (columns: string[], rows: Cell[][]) => void
   onChartResult: (columns: string[], rows: Cell[][]) => void
   onNotice: (text: string) => void
@@ -43,7 +45,8 @@ export default function Query({
   schema,
   switchTo,
   completed,
-  onSavedQueriesChange,
+  onSaved,
+  onDirtyChange,
   onExportResult,
   onChartResult,
   onNotice
@@ -51,6 +54,8 @@ export default function Query({
   const host = useRef<HTMLDivElement>(null)
   const editor = useRef<EditorView | null>(null)
   const runRef = useRef<() => void>(() => {})
+  const saveRef = useRef<() => void>(() => {})
+  const lastSavedText = useRef<string>(initialSql)
   const [langComp] = useState(() => new Compartment())
   const [running, setRunning] = useState<Connection>()
   const [profileEnabled, setProfileEnabled] = useState(false)
@@ -58,10 +63,13 @@ export default function Query({
   const [filePath, setFilePath] = useState<string>()
   const [queryId, setQueryId] = useState<number | undefined>(savedQueryId)
   const [queryTitle, setQueryTitle] = useState(savedName ?? '')
+  const [saveAsMode, setSaveAsMode] = useState(false)
   const [saveDialog, setSaveDialog] = useState(false)
+  const [dirty, setDirty] = useState(false)
   const [reconnectedWarn, setReconnectedWarn] = useState(false)
 
-  const ready = currentDb !== undefined
+  const connected = !!connection?.connected
+  const ready = connected && currentDb !== undefined
   const [last, setLast] = useState<{
     id: number
     message: string
@@ -73,6 +81,7 @@ export default function Query({
 
   const current = last?.id === connection?.id ? last : undefined
   const shortcut = window.navidog.isMac ? '⌘ Enter' : 'Ctrl + Enter'
+  const saveShortcut = window.navidog.isMac ? '⌘S' : 'Ctrl+S'
 
   useEffect(() => {
     const view = new EditorView({
@@ -87,9 +96,23 @@ export default function Query({
                 runRef.current()
                 return true
               }
+            },
+            {
+              key: 'Mod-s',
+              run: () => {
+                saveRef.current()
+                return true
+              }
             }
           ])
         ),
+        EditorView.updateListener.of((u) => {
+          if (u.docChanged) {
+            const isDirty = u.state.doc.toString() !== lastSavedText.current
+            setDirty(isDirty)
+            onDirtyChange?.(isDirty)
+          }
+        }),
         basicSetup,
         langComp.of(sqlLang({ dialect: MySQL })),
         placeholder('输入 MySQL 语句，支持 DELIMITER 存储过程脚本，或选中一段语句运行…')
@@ -100,7 +123,6 @@ export default function Query({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [langComp])
 
-  // Update SQL schema autocomplete whenever tables/columns change
   useEffect(() => {
     editor.current?.dispatch({
       effects: langComp.reconfigure(
@@ -130,9 +152,51 @@ export default function Query({
   }
 
   async function run(): Promise<void> {
-    if (!connection || !editor.current || running) return
+    if (!connection || !ready || !editor.current || running) return
     const { text } = getSelectedOrAll()
     await execute(text)
+  }
+
+  async function quickSave(): Promise<void> {
+    if (!editor.current) return
+    if (queryId && queryTitle.trim()) {
+      const sqlText = editor.current.state.doc.toString()
+      const saved = await window.navidog.saveQuery({
+        id: queryId,
+        name: queryTitle.trim(),
+        connectionId: connection?.id ?? null,
+        database: currentDb ?? '',
+        sql: sqlText
+      })
+      lastSavedText.current = sqlText
+      setDirty(false)
+      onDirtyChange?.(false)
+      onSaved(saved)
+      onNotice(`已保存查询「${saved.name}」`)
+      return
+    }
+    setSaveAsMode(false)
+    setSaveDialog(true)
+  }
+
+  async function saveToLibrary(e: React.FormEvent): Promise<void> {
+    e.preventDefault()
+    if (!editor.current || !queryTitle.trim()) return
+    const sqlText = editor.current.state.doc.toString()
+    const saved = await window.navidog.saveQuery({
+      id: saveAsMode ? undefined : queryId,
+      name: queryTitle.trim(),
+      connectionId: connection?.id ?? null,
+      database: currentDb ?? '',
+      sql: sqlText
+    })
+    setQueryId(saved.id)
+    lastSavedText.current = sqlText
+    setDirty(false)
+    onDirtyChange?.(false)
+    setSaveDialog(false)
+    onSaved(saved)
+    onNotice(`已保存查询「${saved.name}」`)
   }
 
   async function runExplain(): Promise<void> {
@@ -203,30 +267,14 @@ export default function Query({
     const target =
       filePath ??
       (await window.navidog.chooseSaveFile({
-        title: '保存 SQL 文件',
+        title: '导出 SQL 文件',
         defaultPath: (queryTitle || 'query') + '.sql',
         filters: [{ name: 'SQL', extensions: ['sql'] }]
       }))
     if (!target) return
     await window.navidog.writeTextFile(target, editor.current.state.doc.toString())
     setFilePath(target)
-    onNotice('已保存至 ' + target)
-  }
-
-  async function saveToLibrary(e: React.FormEvent): Promise<void> {
-    e.preventDefault()
-    if (!editor.current || !queryTitle.trim()) return
-    const saved = await window.navidog.saveQuery({
-      id: queryId,
-      name: queryTitle.trim(),
-      connectionId: connection?.id ?? null,
-      database: currentDb ?? '',
-      sql: editor.current.state.doc.toString()
-    })
-    setQueryId(saved.id)
-    setSaveDialog(false)
-    onSavedQueriesChange()
-    onNotice(`已保存查询「${saved.name}」`)
+    onNotice('已导出至 ' + target)
   }
 
   async function stop(): Promise<void> {
@@ -284,6 +332,7 @@ export default function Query({
 
   useEffect(() => {
     runRef.current = () => void run()
+    saveRef.current = () => void quickSave()
   })
 
   function startResize(e: React.MouseEvent): void {
@@ -319,7 +368,7 @@ export default function Query({
           void run()
         } else if (e.key.toLowerCase() === 's' && (e.metaKey || e.ctrlKey)) {
           e.preventDefault()
-          setSaveDialog(true)
+          void quickSave()
         }
       }}
     >
@@ -362,16 +411,31 @@ export default function Query({
           <Icon name="wand" />
           美化 SQL
         </button>
+        <div className="tb-sep" />
+        <button
+          className={'sb-btn' + (dirty ? ' primary' : '')}
+          onClick={() => void quickSave()}
+          title={`保存 SQL 查询 (${saveShortcut})`}
+        >
+          <Icon name="save" />
+          保存{dirty ? ' *' : ''}
+        </button>
+        <button
+          className="sb-btn"
+          onClick={() => {
+            setSaveAsMode(true)
+            setSaveDialog(true)
+          }}
+          title="另存为一条新的保存查询"
+        >
+          另存为
+        </button>
         <button className="sb-btn" onClick={openSqlFile} title="从本地打开 .sql 脚本">
           <Icon name="folder" />
-          打开
+          打开文件
         </button>
-        <button className="sb-btn" onClick={() => setSaveDialog(true)} title="保存到查询库">
-          <Icon name="save" />
-          保存
-        </button>
-        <button className="sb-btn" onClick={saveToFile} title="另存为本地 .sql 文件">
-          另存文件
+        <button className="sb-btn" onClick={saveToFile} title="导出到本地 .sql 文件">
+          导出 .sql
         </button>
         <div className="tb-sep" />
         <select
@@ -386,12 +450,13 @@ export default function Query({
         >
           {!connection && (
             <option value="" disabled>
-              请先连接数据库
+              请先打开连接
             </option>
           )}
           {connections.map((c) => (
             <option key={c.id} value={c.id}>
               {c.name}
+              {c.connected ? '' : '（未连接）'}
             </option>
           ))}
         </select>
@@ -454,9 +519,11 @@ export default function Query({
 
       {!current ? (
         <div className="empty">
-          {connection
-            ? `按 ${shortcut} 运行 SQL（支持表名/列名自动补全与 DELIMITER）`
-            : '请先新建 MySQL 连接'}
+          {ready
+            ? `按 ${shortcut} 运行 SQL，按 ${saveShortcut} 保存查询`
+            : connection
+              ? '请先在左侧打开此连接后再执行查询'
+              : '请先新建并打开 MySQL 连接'}
         </div>
       ) : selectedGrid ? (
         <Results
@@ -469,9 +536,9 @@ export default function Query({
       )}
 
       {saveDialog && (
-        <dialog open className="sheet" style={{ width: 400 }}>
+        <dialog open className="sheet" style={{ width: 420 }}>
           <form onSubmit={saveToLibrary}>
-            <h3>保存查询</h3>
+            <h3>{saveAsMode ? '另存为查询' : '保存 SQL 查询'}</h3>
             <fieldset className="form">
               <label htmlFor="qname">查询名称</label>
               <input
@@ -482,6 +549,10 @@ export default function Query({
                 onChange={(e) => setQueryTitle(e.target.value)}
                 placeholder="例如：月度营收统计"
               />
+              <label>归属位置</label>
+              <span style={{ color: 'var(--text2)', fontSize: 12 }}>
+                {connection ? `${connection.name} › ${currentDb || '通用'}` : '通用查询'}
+              </span>
             </fieldset>
             <div className="sheet-foot">
               <span className="tb-spacer" />
